@@ -1,0 +1,128 @@
+name: Build All BURO Ports for Web Flasher
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build_port:
+    name: Build ${{ matrix.port.id }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        port:
+          - { id: "buro_full",      flag: "MARAUDER_CUSTOM_S3",         fqbn: "esp32:esp32:esp32s3:PartitionScheme=huge_app",                                    setup: "User_Setup_custom_s3.h" }
+          - { id: "cardputer",      flag: "MARAUDER_CARDPUTER",         fqbn: "esp32:esp32:esp32s3:PartitionScheme=min_spiffs,FlashSize=8M,PSRAM=disabled",      setup: "User_Setup_marauder_m5cardputer.h" }
+          - { id: "cardputer_adv",  flag: "MARAUDER_CARDPUTER_ADV",     fqbn: "esp32:esp32:esp32s3:PartitionScheme=min_spiffs,FlashSize=8M,PSRAM=disabled",      setup: "User_Setup_marauder_m5cardputer_adv.h" }
+          - { id: "m5stickc_plus",  flag: "MARAUDER_M5STICKC",          fqbn: "esp32:esp32:m5stack_stickc_plus:PartitionScheme=min_spiffs",                      setup: "User_Setup_marauder_m5stickc.h" }
+          - { id: "m5stickc_plus2", flag: "MARAUDER_M5STICKCP2",        fqbn: "esp32:esp32:m5stack_stickc_plus2:PartitionScheme=min_spiffs",                     setup: "User_Setup_marauder_m5stickcp2.h" }
+          - { id: "m5stack_core2",  flag: "MARAUDER_M5STACK_CORE2_AWS", fqbn: "esp32:esp32:m5stack_core2:PartitionScheme=default",                               setup: "User_Setup_m5stack_core2_aws.h" }
+          - { id: "cyd_2432s028",   flag: "MARAUDER_CYD_MICRO",         fqbn: "esp32:esp32:d32:PartitionScheme=min_spiffs",                                      setup: "User_Setup_cyd_micro.h" }
+          - { id: "cyd_2usb",       flag: "MARAUDER_CYD_2USB",          fqbn: "esp32:esp32:d32:PartitionScheme=min_spiffs",                                      setup: "User_Setup_cyd_2usb.h" }
+          - { id: "cyd_35",         flag: "MARAUDER_CYD_3_5_INCH",      fqbn: "esp32:esp32:d32:PartitionScheme=min_spiffs",                                      setup: "User_Setup_cyd_3_5_inch.h" }
+          - { id: "cyd_guition",    flag: "MARAUDER_CYD_GUITION",       fqbn: "esp32:esp32:d32:PartitionScheme=min_spiffs",                                      setup: "User_Setup_cyd_guition.h" }
+          - { id: "marauder_mini",  flag: "MARAUDER_MINI",              fqbn: "esp32:esp32:d32:PartitionScheme=min_spiffs",                                      setup: "User_Setup_marauder_mini.h" }
+          - { id: "marauder_v6",    flag: "MARAUDER_V6",                fqbn: "esp32:esp32:d32:PartitionScheme=min_spiffs",                                      setup: "User_Setup_og_marauder.h" }
+          - { id: "marauder_v7",    flag: "MARAUDER_V7",                fqbn: "esp32:esp32:d32:PartitionScheme=min_spiffs",                                      setup: "User_Setup_dual_nrf24.h" }
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install arduino-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh
+          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+
+      - name: Install ESP32 Core 3.3.12
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.12 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          find "$HOME/.arduino15/packages/esp32/hardware/esp32" -name "platform.txt" -exec sed -i 's/compiler.c.elf.extra_flags=/compiler.c.elf.extra_flags=-Wl,-zmuldefs /' {} +
+
+      - name: Install required libraries
+        run: |
+          LIB_DIR="$HOME/Arduino/libraries"
+          mkdir -p "$LIB_DIR"
+          arduino-cli lib install "TFT_eSPI@2.5.43" "NimBLE-Arduino@2.6.1" "ArduinoJson@6.21.5" "LinkedList@1.3.3" "MicroNMEA@2.0.6" "EspSoftwareSerial@8.1.0" "JPEGDecoder@2.0.0" "XPT2046_Touchscreen@1.4.0" "Adafruit BusIO@1.17.4" "Adafruit NeoPixel@1.16.0" "Adafruit MAX1704X@1.0.3"
+          git clone --depth 1 --branch v3.4.8 https://github.com/ESP32Async/AsyncTCP.git "$LIB_DIR/AsyncTCP"
+          git clone --depth 1 --branch v3.8.1 https://github.com/ESP32Async/ESPAsyncWebServer.git "$LIB_DIR/ESPAsyncWebServer"
+          git clone --depth 1 --branch 1.6 https://github.com/marian-craciunescu/ESP32Ping.git "$LIB_DIR/ESP32Ping"
+          cp -r libraries/Adafruit_TCA8418 "$LIB_DIR/Adafruit_TCA8418"
+
+      - name: Configure board target and TFT_eSPI
+        run: |
+          # Select target board in configs.h
+          if [ "${{ matrix.port.flag }}" != "MARAUDER_CUSTOM_S3" ]; then
+            sed -i 's|^\s*#define MARAUDER_CUSTOM_S3|  //#define MARAUDER_CUSTOM_S3|' esp32_marauder/configs.h
+            sed -i 's|^\s*//#define ${{ matrix.port.flag }}\b|  #define ${{ matrix.port.flag }}|' esp32_marauder/configs.h
+          fi
+
+          # Copy User_Setup files into TFT_eSPI
+          TFT_DIR="$HOME/Arduino/libraries/TFT_eSPI"
+          cp User_Setup*.h "$TFT_DIR/"
+          sed -i 's|^#include <User_Setup_custom_s3.h>|//#include <User_Setup_custom_s3.h>|' "$TFT_DIR/User_Setup_Select.h"
+          sed -i 's|^//#include <${{ matrix.port.setup }}>|#include <${{ matrix.port.setup }}>|' "$TFT_DIR/User_Setup_Select.h"
+          grep -E "^#include" "$TFT_DIR/User_Setup_Select.h" | head -n 5
+
+      - name: Compile firmware
+        run: |
+          mkdir -p out/${{ matrix.port.id }}
+          arduino-cli compile \
+            --fqbn "${{ matrix.port.fqbn }}" \
+            --build-path "$RUNNER_TEMP/build_${{ matrix.port.id }}" \
+            esp32_marauder
+
+          cp "$RUNNER_TEMP/build_${{ matrix.port.id }}/esp32_marauder.ino.bootloader.bin" "out/${{ matrix.port.id }}/bootloader.bin"
+          cp "$RUNNER_TEMP/build_${{ matrix.port.id }}/esp32_marauder.ino.partitions.bin" "out/${{ matrix.port.id }}/partitions.bin"
+          cp "$RUNNER_TEMP/build_${{ matrix.port.id }}/esp32_marauder.ino.bin" "out/${{ matrix.port.id }}/firmware.bin"
+          BOOT_APP0=$(find "$HOME/.arduino15/packages/esp32" -name "boot_app0.bin" | head -n 1)
+          cp "$BOOT_APP0" "out/${{ matrix.port.id }}/boot_app0.bin"
+          ls -lh "out/${{ matrix.port.id }}"
+
+      - name: Upload port binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: fw-${{ matrix.port.id }}
+          path: out/${{ matrix.port.id }}/*.bin
+          if-no-files-found: error
+
+  publish_to_docs:
+    name: Commit built bins to docs/firmware/
+    needs: build_port
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Copy binaries into docs/firmware/
+        run: |
+          mkdir -p docs/firmware
+          for d in artifacts/fw-*; do
+            [ -d "$d" ] || continue
+            id="${d#artifacts/fw-}"
+            mkdir -p "docs/firmware/$id"
+            cp "$d"/*.bin "docs/firmware/$id/"
+            echo "Copied $id"
+          done
+
+      - name: Commit & push updated firmware binaries
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/firmware/
+          if git diff --cached --quiet; then
+            echo "No new binaries to commit."
+          else
+            git commit -m "CI: update compiled firmware binaries for Web Flasher"
+            git push
+          fi
