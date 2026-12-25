@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BURO Marauder S3 — Web Flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: #101418;
+      --orange: #ff9900;
+      --cyan: #00ffff;
+      --green: #00e676;
+      --muted: #8a99a8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      background: var(--bg);
+      color: #fff;
+      font-family: "Segoe UI", Consolas, monospace;
+      text-align: center;
+    }
+    .wrap {
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    .logo {
+      width: 100%;
+      max-width: 520px;
+      border: 1px solid var(--cyan);
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--cyan);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      color: var(--orange);
+      letter-spacing: 2px;
+    }
+    .sub {
+      color: var(--green);
+      font-size: 13px;
+      margin-bottom: 18px;
+    }
+    esp-web-install-button button {
+      background: var(--orange);
+      color: #000;
+      font-weight: 700;
+      font-size: 16px;
+      padding: 12px 28px;
+      border: 0;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    esp-web-install-button button:hover {
+      background: var(--cyan);
+    }
+    .note {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 14px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+    }
+    th, td {
+      padding: 7px 10px;
+      border-bottom: 1px solid #222a33;
+    }
+    th { color: var(--orange); }
+    td:first-child { color: var(--cyan); width: 34%; }
+    footer {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <img class="logo" src="buro_logo.jpg" alt="BURO Marauder S3 Logo" />
+
+    <div class="card">
+      <h1>BURO MARAUDER S3</h1>
+      <div class="sub">v1.22.0-BURO &nbsp;|&nbsp; Modded by Burak &nbsp;|&nbsp; ESP32-S3 Web Flasher</div>
+
+      <esp-web-install-button manifest="./manifest.json">
+        <button slot="activate">ESP32-S3'E YÜKLE (FLASH)</button>
+        <span slot="unsupported">Bu tarayıcı Web Serial desteklemiyor. Chrome veya Edge kullanın.</span>
+        <span slot="not-allowed">Lütfen HTTPS veya http://localhost üzerinden açın.</span>
+      </esp-web-install-button>
+
+      <div class="note">
+        1. ESP32-S3 kartını USB ile bağla (UART portu önerilir).<br />
+        2. Yukarıdaki butona tıkla → COM portunu seç → <b>Install</b>.<br />
+        <i>Not: Yükleme sırasında Arduino IDE Serial Monitor kapalı olmalıdır.</i>
+      </div>
+    </div>
+
+    <div class="card">
+      <table>
+        <tr><th>Modül</th><th>ESP32-S3 Pinleri</th></tr>
+        <tr><td>1.8" TFT ST7735</td><td>CS=10, RST=9, DC=8, MOSI=11, SCLK=12, BL=3.3V</td></tr>
+        <tr><td>Analog Joystick</td><td>VCC=5, X=1, Y=2, SW=4 (INPUT_PULLUP)</td></tr>
+        <tr><td>MPU6050 (I2C)</td><td>VCC=13, SDA=6, SCL=7 (0x68, 400 kHz)</td></tr>
+        <tr><td>DS1302 RTC</td><td>VCC=3, GND=20, CLK=15, DAT=16, RST=17</td></tr>
+        <tr><td>Buzzer (PWM)</td><td>GPIO 18</td></tr>
+      </table>
+    </div>
+
+    <footer>BURO Marauder S3 &bull; Modded by Burak (buro-dev)</footer>
+  </div>
+</body>
+</html>

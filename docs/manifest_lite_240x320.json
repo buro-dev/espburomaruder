@@ -1,0 +1,16 @@
+{
+  "name": "BURO Lite S3 (Smoochiee 240x320)",
+  "version": "v1.22.0-LITE",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "firmware/lite_240x320/bootloader.bin", "offset": 0 },
+        { "path": "firmware/lite_240x320/partitions.bin", "offset": 32768 },
+        { "path": "firmware/lite_240x320/boot_app0.bin", "offset": 57344 },
+        { "path": "firmware/lite_240x320/firmware.bin", "offset": 65536 }
+      ]
+    }
+  ]
+}

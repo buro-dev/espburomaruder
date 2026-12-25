@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BURO Marauder S3 — Web Flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: #101418;
+      --orange: #ff9900;
+      --cyan: #00ffff;
+      --green: #00e676;
+      --muted: #8a99a8;
+      --alert: #ff5252;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      background: var(--bg);
+      color: #fff;
+      font-family: "Segoe UI", Consolas, monospace;
+      text-align: center;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    .logo {
+      width: 100%;
+      max-width: 520px;
+      border: 1px solid var(--cyan);
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--cyan);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0 0 6px; color: var(--orange); letter-spacing: 2px; }
+    .sub { color: var(--green); font-size: 13px; margin-bottom: 16px; }
+    .tabs {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .tab {
+      background: #080b0e;
+      color: var(--muted);
+      border: 1px solid #2a3440;
+      border-radius: 8px;
+      padding: 10px 16px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .tab.active {
+      color: #000;
+      background: var(--orange);
+      border-color: var(--orange);
+    }
+    .sel-row {
+      margin: 12px 0 18px;
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    select {
+      background: #080b0e;
+      color: var(--cyan);
+      border: 1px solid var(--cyan);
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-left: 6px;
+    }
+    .ready { background: #003d22; color: var(--green); border: 1px solid var(--green); }
+    .pending { background: #3b1c00; color: var(--orange); border: 1px solid var(--orange); }
+    esp-web-install-button button {
+      background: var(--orange);
+      color: #000;
+      font-weight: 700;
+      font-size: 16px;
+      padding: 12px 28px;
+      border: 0;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    esp-web-install-button button:hover { background: var(--cyan); }
+    .note { font-size: 12px; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+    .warn {
+      display: none;
+      margin: 12px auto 0;
+      max-width: 520px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #2b1800;
+      border: 1px solid var(--orange);
+      color: #ffd180;
+      font-size: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+    th, td { padding: 7px 10px; border-bottom: 1px solid #222a33; }
+    th { color: var(--orange); }
+    td:first-child { color: var(--cyan); width: 34%; }
+    footer { color: var(--muted); font-size: 12px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <img class="logo" src="buro_logo.jpg" alt="BURO Marauder S3 Logo" />
+
+    <div class="card">
+      <h1>BURO MARAUDER S3</h1>
+      <div class="sub">Modded by Burak &nbsp;|&nbsp; ESP32-S3 Web Flasher</div>
+
+      <div class="tabs">
+        <button class="tab active" data-edition="full">BURO Full S3 <span class="badge ready">HAZIR</span></button>
+        <button class="tab" data-edition="lite">BURO Lite S3 (Smoochiee) <span class="badge pending">BIN GEREKLİ</span></button>
+      </div>
+
+      <div class="sel-row">
+        <label for="displaySel" style="color:var(--muted);font-size:13px;">Ekran / Çözünürlük:</label>
+        <select id="displaySel"></select>
+      </div>
+
+      <esp-web-install-button id="installer" manifest="./manifest_buro_full.json">
+        <button slot="activate">ESP32-S3'E YÜKLE (FLASH)</button>
+        <span slot="unsupported">Bu tarayıcı Web Serial desteklemiyor. Chrome veya Edge kullanın.</span>
+        <span slot="not-allowed">Lütfen HTTPS (GitHub Pages) veya http://localhost üzerinden açın.</span>
+      </esp-web-install-button>
+
+      <div id="pendingWarn" class="warn">
+        Bu profil için <code>firmware.bin</code> henüz yüklenmedi. Arduino IDE ile
+        <code>BURO_Marauder_Smoochiee_Lite</code> projesini derleyip ilgili
+        <code>docs/firmware/...</code> klasörüne koyduktan sonra doğrudan tarayıcıdan yüklenebilir.
+      </div>
+
+      <div class="note">
+        1. ESP32-S3 kartını USB ile bağla (Chrome / Edge).<br />
+        2. Sürüm &amp; ekran çözünürlüğünü seç → <b>ESP32-S3'E YÜKLE</b> → COM portu → <b>Install</b>.<br />
+        <i>Not: Yükleme sırasında Arduino IDE Serial Monitor kapalı olmalıdır.</i>
+      </div>
+    </div>
+
+    <div class="card">
+      <table id="pinTable"></table>
+    </div>
+
+    <footer>BURO Marauder S3 &bull; Modded by Burak (buro-dev) &bull; GitHub Pages</footer>
+  </div>
+
+  <script>
+    const PROFILES = {
+      full: {
+        options: [
+          {
+            label: '1.8" ST7735 — 128×160 (SPI)',
+            manifest: './manifest_buro_full.json',
+            ready: true
+          }
+        ],
+        pins: [
+          ['1.8" TFT ST7735', 'CS=10, RST=9, DC=8, MOSI=11, SCLK=12, BL=3.3V'],
+          ['Analog Joystick', 'VCC=5, X=1, Y=2, SW=4 (INPUT_PULLUP)'],
+          ['MPU6050 (I2C)', 'VCC=13, SDA=6, SCL=7 (0x68, 400 kHz)'],
+          ['DS1302 RTC', 'VCC=3, GND=20, CLK=15, DAT=16, RST=17'],
+          ['Buzzer (PWM)', 'GPIO 18']
+        ]
+      },
+      lite: {
+        options: [
+          {
+            label: '2.4" ILI9341 — 240×320 (SPI)',
+            manifest: './manifest_lite_240x320.json',
+            ready: false
+          },
+          {
+            label: '1.47" ST7789 — 172×320 (SPI)',
+            manifest: './manifest_lite_172x320.json',
+            ready: false
+          }
+        ],
+        pins: [
+          ['TFT Ekran (SPI)', 'BL=6 (HIGH), RST=16, DC=15, MISO=8, MOSI=17, SCLK=18, CS=7'],
+          ['5-Yönlü Butonlar', 'SEL=0, UP=41, DOWN=40, RIGHT=38, LEFT=39 (INPUT_PULLUP)'],
+          ['Kaldırılan Modüller', 'BURO Tools, DS1302, MPU6050, Buzzer, Web UI, SD, GPS']
+        ]
+      }
+    };
+
+    const tabs = document.querySelectorAll('.tab');
+    const sel = document.getElementById('displaySel');
+    const installer = document.getElementById('installer');
+    const pinTable = document.getElementById('pinTable');
+    const warn = document.getElementById('pendingWarn');
+
+    function renderEdition(ed) {
+      const p = PROFILES[ed];
+      tabs.forEach(t => t.classList.toggle('active', t.dataset.edition === ed));
+      sel.innerHTML = '';
+      p.options.forEach((o, i) => {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = o.label;
+        sel.appendChild(opt);
+      });
+      pinTable.innerHTML = '<tr><th>Modül</th><th>ESP32-S3 Pinleri</th></tr>' +
+        p.pins.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+      applyOption(ed, 0);
+    }
+
+    function applyOption(ed, idx) {
+      const o = PROFILES[ed].options[idx];
+      installer.setAttribute('manifest', o.manifest);
+      warn.style.display = o.ready ? 'none' : 'block';
+    }
+
+    tabs.forEach(t => t.addEventListener('click', () => renderEdition(t.dataset.edition)));
+    sel.addEventListener('change', () => {
+      const active = document.querySelector('.tab.active').dataset.edition;
+      applyOption(active, Number(sel.value));
+    });
+
+    renderEdition('full');
+  </script>
+</body>
+</html>
