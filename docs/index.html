@@ -3,51 +3,121 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BURO Marauder S3 — Web Flasher</title>
+  <title>BURO Marauder S3 — Tanıtım &amp; Web Flasher</title>
   <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
   <style>
     :root {
-      --bg: #000000;
-      --panel: #101418;
+      --bg: #050709;
+      --panel: #0e1318;
+      --panel2: #141b22;
       --orange: #ff9900;
       --cyan: #00ffff;
       --green: #00e676;
       --muted: #8a99a8;
-      --alert: #ff5252;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 24px 16px;
-      background: var(--bg);
-      color: #fff;
+      background: radial-gradient(circle at top, #0c1f24 0%, var(--bg) 52%);
+      color: #eef4f8;
       font-family: "Segoe UI", Consolas, monospace;
+      line-height: 1.5;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 20px 16px 40px; }
+
+    /* Hero */
+    .hero {
       text-align: center;
-    }
-    .wrap { max-width: 720px; margin: 0 auto; }
-    .logo {
-      width: 100%;
-      max-width: 520px;
-      border: 1px solid var(--cyan);
-      border-radius: 10px;
-      margin-bottom: 18px;
-    }
-    .card {
+      padding: 26px 20px;
       background: var(--panel);
       border: 1px solid var(--cyan);
-      border-radius: 12px;
-      padding: 22px;
-      margin-bottom: 18px;
+      border-radius: 14px;
+      margin-bottom: 22px;
+      box-shadow: 0 0 32px rgba(0, 255, 255, 0.08);
     }
-    h1 { margin: 0 0 6px; color: var(--orange); letter-spacing: 2px; }
-    .sub { color: var(--green); font-size: 13px; margin-bottom: 16px; }
-    .tabs {
-      display: flex;
-      gap: 10px;
-      justify-content: center;
-      flex-wrap: wrap;
-      margin-bottom: 14px;
+    .logo {
+      width: 100%;
+      max-width: 560px;
+      border-radius: 10px;
+      border: 1px solid #1f333a;
+      margin-bottom: 16px;
     }
+    .hero h1 {
+      margin: 4px 0;
+      color: var(--orange);
+      font-size: 28px;
+      letter-spacing: 3px;
+    }
+    .hero p { color: var(--muted); max-width: 640px; margin: 8px auto 16px; font-size: 14px; }
+    .pills { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 14px; }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #0a1b1f;
+      border: 1px solid var(--cyan);
+      color: var(--cyan);
+    }
+    .pill.green { border-color: var(--green); color: var(--green); background: #041d11; }
+    .pill.orange { border-color: var(--orange); color: var(--orange); background: #221300; }
+
+    /* Sections */
+    .section {
+      background: var(--panel);
+      border: 1px solid #1e2a35;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .section h2 {
+      margin: 0 0 14px;
+      color: var(--orange);
+      font-size: 18px;
+      letter-spacing: 1px;
+      border-bottom: 1px solid #1f2b36;
+      padding-bottom: 8px;
+    }
+
+    /* Gallery */
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .photo-card {
+      background: var(--panel2);
+      border: 1px solid #243340;
+      border-radius: 10px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s;
+    }
+    .photo-card:hover { transform: translateY(-2px); border-color: var(--cyan); }
+    .photo-card img { width: 100%; height: 240px; object-fit: cover; display: block; }
+    .photo-cap { padding: 8px 10px; font-size: 12px; color: var(--cyan); text-align: center; }
+
+    /* Features grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+    }
+    .feat {
+      background: var(--panel2);
+      border: 1px solid #222e39;
+      border-left: 3px solid var(--orange);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .feat b { color: var(--cyan); display: block; margin-bottom: 4px; font-size: 14px; }
+    .feat span { color: var(--muted); font-size: 12px; }
+
+    /* Flasher */
+    .flasher-box { text-align: center; }
+    .tabs { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-bottom: 14px; }
     .tab {
       background: #080b0e;
       color: var(--muted);
@@ -58,19 +128,18 @@
       font-weight: 600;
       font-size: 13px;
     }
-    .tab.active {
-      color: #000;
-      background: var(--orange);
-      border-color: var(--orange);
+    .tab.active { color: #000; background: var(--orange); border-color: var(--orange); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 10px;
+      font-weight: 700;
+      margin-left: 6px;
     }
-    .sel-row {
-      margin: 12px 0 18px;
-      display: flex;
-      gap: 10px;
-      justify-content: center;
-      align-items: center;
-      flex-wrap: wrap;
-    }
+    .ready { background: #003d22; color: var(--green); border: 1px solid var(--green); }
+    .pending { background: #3b1c00; color: var(--orange); border: 1px solid var(--orange); }
+    .sel-row { margin: 12px 0 18px; display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; }
     select {
       background: #080b0e;
       color: var(--cyan);
@@ -80,32 +149,22 @@
       font-size: 14px;
       font-family: inherit;
     }
-    .badge {
-      display: inline-block;
-      padding: 3px 9px;
-      border-radius: 99px;
-      font-size: 11px;
-      font-weight: 700;
-      margin-left: 6px;
-    }
-    .ready { background: #003d22; color: var(--green); border: 1px solid var(--green); }
-    .pending { background: #3b1c00; color: var(--orange); border: 1px solid var(--orange); }
     esp-web-install-button button {
       background: var(--orange);
       color: #000;
       font-weight: 700;
       font-size: 16px;
-      padding: 12px 28px;
+      padding: 12px 30px;
       border: 0;
       border-radius: 8px;
       cursor: pointer;
     }
     esp-web-install-button button:hover { background: var(--cyan); }
-    .note { font-size: 12px; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+    .note { font-size: 12px; color: var(--muted); margin-top: 14px; }
     .warn {
       display: none;
       margin: 12px auto 0;
-      max-width: 520px;
+      max-width: 560px;
       padding: 10px 12px;
       border-radius: 8px;
       background: #2b1800;
@@ -113,20 +172,86 @@
       color: #ffd180;
       font-size: 12px;
     }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
-    th, td { padding: 7px 10px; border-bottom: 1px solid #222a33; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 14px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #1f2b36; text-align: left; }
     th { color: var(--orange); }
     td:first-child { color: var(--cyan); width: 34%; }
-    footer { color: var(--muted); font-size: 12px; margin-top: 12px; }
+
+    /* Lightbox */
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.9);
+      justify-content: center;
+      align-items: center;
+      z-index: 99;
+      padding: 20px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 95%; max-height: 90vh; border: 1px solid var(--cyan); border-radius: 10px; }
+
+    footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 24px; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <img class="logo" src="buro_logo.jpg" alt="BURO Marauder S3 Logo" />
-
-    <div class="card">
+    <!-- HERO -->
+    <div class="hero">
+      <img class="logo" src="buro_logo.jpg" alt="BURO Marauder S3 Logo" />
       <h1>BURO MARAUDER S3</h1>
-      <div class="sub">Modded by Burak &nbsp;|&nbsp; ESP32-S3 Web Flasher</div>
+      <div class="pills">
+        <span class="pill orange">v1.22.0-BURO</span>
+        <span class="pill">ESP32-S3</span>
+        <span class="pill green">Modded by Burak</span>
+        <span class="pill">1.8" ST7735 &amp; Smoochiee Lite</span>
+      </div>
+      <p>
+        ESP32 Marauder üzerine özel geliştirilmiş; <b>Cyber-Tactical</b> arayüzlü,
+        <b>DS1302 canlı saat</b>, <b>MPU6050 hareket/eğim sensörü</b>, <b>buzzer</b> ve
+        yerleşik <b>Web UI</b> destekli el tipi ESP32-S3 projesi.
+      </p>
+      <a href="#flasher" class="pill orange" style="font-size:13px;padding:8px 18px;">⬇ WEB FLASHER'A GİT</a>
+    </div>
+
+    <!-- GALERİ -->
+    <div class="section">
+      <h2>📸 Cihaz Fotoğrafları</h2>
+      <div class="gallery">
+        <div class="photo-card" onclick="openImg('assets/device_1.jpg')">
+          <img src="assets/device_1.jpg" alt="BURO Marauder S3 — Görünüm 1" />
+          <div class="photo-cap">Ön / Üst Görünüm</div>
+        </div>
+        <div class="photo-card" onclick="openImg('assets/device_2.jpg')">
+          <img src="assets/device_2.jpg" alt="BURO Marauder S3 — Görünüm 2" />
+          <div class="photo-cap">Alt / Detay Görünümü</div>
+        </div>
+        <div class="photo-card" onclick="openImg('assets/device_3.jpg')">
+          <img src="assets/device_3.jpg" alt="BURO Marauder S3 — Arka Görünüm" />
+          <div class="photo-cap">Arka Görünüm</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ÖZELLİKLER -->
+    <div class="section">
+      <h2>⚡ Öne Çıkan Özellikler</h2>
+      <div class="grid">
+        <div class="feat"><b>Cyber-Tactical UI</b><span>4 kalıcı tema (Tactical, Matrix, Crimson, Ice Blue), titremesiz kart menü, scrollbar &amp; footer.</span></div>
+        <div class="feat"><b>3 Açılış Ekranı</b><span>BURO Tactical, Cyber Shark ve parlayan gözlü BURO Skull + çift tık buzzer sesi.</span></div>
+        <div class="feat"><b>DS1302 Canlı Saat</b><span>Harici kütüphanesiz 3-wire RTC. Üst çubukta canlı HH:MM, menüden &amp; <code>settime</code> ile ayar.</span></div>
+        <div class="feat"><b>MPU6050 + Tilt Üçgeni</b><span>400 kHz I2C canlı ivme barları, jiroskop, sıcaklık ve eğime göre dönen üçgen.</span></div>
+        <div class="feat"><b>Motion Alarm</b><span>3 sn kalibrasyon → ARMED → 0.25g sapmada kırmızı ekran + non-blocking siren.</span></div>
+        <div class="feat"><b>Digital Level</b><span>Pitch/Roll yapay ufuk &amp; baloncuk; ±1.5° tam düzde yeşil + onay tıkı.</span></div>
+        <div class="feat"><b>Tactical Timer</b><span>Tur kayıtlı kronometre ve alarmlı geri sayım sayacı.</span></div>
+        <div class="feat"><b>SOS, Tone &amp; Snake</b><span>Mors SOS flaşörü, 200–5000 Hz ton üreteci ve yüksek skorlu Cyber Snake oyunu.</span></div>
+      </div>
+    </div>
+
+    <!-- WEB FLASHER -->
+    <div class="section flasher-box" id="flasher">
+      <h2>🔌 Web Flasher (Tarayıcıdan Yükle)</h2>
 
       <div class="tabs">
         <button class="tab active" data-edition="full">BURO Full S3 <span class="badge ready">HAZIR</span></button>
@@ -145,34 +270,39 @@
       </esp-web-install-button>
 
       <div id="pendingWarn" class="warn">
-        Bu profil için <code>firmware.bin</code> henüz yüklenmedi. Arduino IDE ile
-        <code>BURO_Marauder_Smoochiee_Lite</code> projesini derleyip ilgili
-        <code>docs/firmware/...</code> klasörüne koyduktan sonra doğrudan tarayıcıdan yüklenebilir.
+        Bu Lite profili için <code>firmware.bin</code> henüz yüklenmedi.
+        <code>BURO_Marauder_Smoochiee_Lite</code> derlenip ilgili <code>docs/firmware/...</code> klasörüne eklendiğinde buradan direkt yüklenebilir.
       </div>
 
       <div class="note">
         1. ESP32-S3 kartını USB ile bağla (Chrome / Edge).<br />
-        2. Sürüm &amp; ekran çözünürlüğünü seç → <b>ESP32-S3'E YÜKLE</b> → COM portu → <b>Install</b>.<br />
-        <i>Not: Yükleme sırasında Arduino IDE Serial Monitor kapalı olmalıdır.</i>
+        2. Sürüm &amp; ekran çözünürlüğünü seç → <b>ESP32-S3'E YÜKLE</b> → COM portu → <b>Install</b>.
       </div>
-    </div>
 
-    <div class="card">
       <table id="pinTable"></table>
     </div>
 
-    <footer>BURO Marauder S3 &bull; Modded by Burak (buro-dev) &bull; GitHub Pages</footer>
+    <footer>
+      BURO Marauder S3 &bull; Modded by <b>Burak (buro-dev)</b> &bull;
+      <a href="https://github.com/buro-dev/espburomaruder" target="_blank">GitHub</a> &bull;
+      Temel: <a href="https://github.com/justcallmekoko/ESP32Marauder" target="_blank">ESP32Marauder</a>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')">
+    <img id="lbImg" src="" alt="Zoom" />
   </div>
 
   <script>
+    function openImg(src) {
+      document.getElementById('lbImg').src = src;
+      document.getElementById('lightbox').classList.add('open');
+    }
+
     const PROFILES = {
       full: {
         options: [
-          {
-            label: '1.8" ST7735 — 128×160 (SPI)',
-            manifest: './manifest_buro_full.json',
-            ready: true
-          }
+          { label: '1.8" ST7735 — 128×160 (SPI)', manifest: './manifest_buro_full.json', ready: true }
         ],
         pins: [
           ['1.8" TFT ST7735', 'CS=10, RST=9, DC=8, MOSI=11, SCLK=12, BL=3.3V'],
@@ -184,16 +314,8 @@
       },
       lite: {
         options: [
-          {
-            label: '2.4" ILI9341 — 240×320 (SPI)',
-            manifest: './manifest_lite_240x320.json',
-            ready: false
-          },
-          {
-            label: '1.47" ST7789 — 172×320 (SPI)',
-            manifest: './manifest_lite_172x320.json',
-            ready: false
-          }
+          { label: '2.4" ILI9341 — 240×320 (SPI)', manifest: './manifest_lite_240x320.json', ready: false },
+          { label: '1.47" ST7789 — 172×320 (SPI)', manifest: './manifest_lite_172x320.json', ready: false }
         ],
         pins: [
           ['TFT Ekran (SPI)', 'BL=6 (HIGH), RST=16, DC=15, MISO=8, MOSI=17, SCLK=18, CS=7'],

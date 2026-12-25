@@ -22,10 +22,13 @@
 | `BURO_MUTED` | `0x7BEF` | Pasif menü öğeleri |
 | `BURO_ALERT` | `0xF800` | Uyarı & hareket alarmı |
 
-> Cihazdan çektiğin fotoğrafı `assets/device_photo.jpg` olarak ekleyebilirsin:
-> ```markdown
-> ![BURO Marauder S3 Hardware](assets/device_photo.jpg)
-> ```
+## Cihaz Fotoğrafları
+
+<p align="center">
+  <img src="assets/device_1.jpg" width="260" alt="BURO Marauder S3 Ön/Üst" />
+  <img src="assets/device_2.jpg" width="260" alt="BURO Marauder S3 Alt" />
+  <img src="assets/device_3.jpg" width="260" alt="BURO Marauder S3 Arka" />
+</p>
 
 ---
 
