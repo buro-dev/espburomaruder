@@ -1,40 +1,85 @@
-<!---[![License: MIT](https://img.shields.io/github/license/mashape/apistatus.svg)](https://github.com/justcallmekoko/ESP32Marauder/blob/master/LICENSE)--->
-<!---[![Gitter](https://badges.gitter.im/justcallmekoko/ESP32Marauder.png)](https://gitter.im/justcallmekoko/ESP32Marauder)--->
-<!---[![Build Status](https://travis-ci.com/justcallmekoko/ESP32Marauder.svg?branch=master)](https://travis-ci.com/justcallmekoko/ESP32Marauder)--->
-<!---Shields/Badges https://shields.io/--->
+# BURO Marauder S3
 
-# ESP32 Marauder
-<p align="center"><img alt="Marauder logo" src="https://github.com/justcallmekoko/ESP32Marauder/blob/master/pictures/marauder_skull_patch_04_full_final.png?raw=true" width="300"></p>
-<p align="center">
-  <b>A suite of WiFi/Bluetooth offensive and defensive tools for the ESP32</b>
-  <br><br>
-  <a href="https://github.com/justcallmekoko/ESP32Marauder/blob/master/LICENSE"><img alt="License" src="https://img.shields.io/github/license/mashape/apistatus.svg"></a>
-  <a href="https://gitter.im/justcallmekoko/ESP32Marauder"><img alt="Gitter" src="https://badges.gitter.im/justcallmekoko/ESP32Marauder.png"/></a>
-  <br>
-  <a href="https://twitter.com/intent/follow?screen_name=jcmkyoutube"><img src="https://img.shields.io/twitter/follow/jcmkyoutube?style=social&logo=twitter" alt="Twitter"></a>
-  <a href="https://www.instagram.com/just.call.me.koko"><img src="https://img.shields.io/badge/Follow%20Me-Instagram-orange" alt="Instagram"/></a>
-  <br><br>
-</p>
-    
-[![Build and Push](https://github.com/justcallmekoko/ESP32Marauder/actions/workflows/build_push.yml/badge.svg)](https://github.com/justcallmekoko/ESP32Marauder/actions/workflows/build_push.yml)
-[![Firmware coverage](https://codecov.io/gh/justcallmekoko/ESP32Marauder/branch/develop/graph/badge.svg?flag=firmware-unit-tests)](https://app.codecov.io/gh/justcallmekoko/ESP32Marauder/tree/develop)
+> **Modded by Burak** — Custom **ESP32-S3** port & Cyber-Tactical UI edition built on top of [justcallmekoko/ESP32Marauder](https://github.com/justcallmekoko/ESP32Marauder) (`v1.22.0-BURO`).
 
-## Getting Started
-Download the [latest release](https://github.com/justcallmekoko/ESP32Marauder/releases/latest) of the firmware.  
+---
 
-Check out the project [wiki](https://github.com/justcallmekoko/ESP32Marauder/wiki) for a full overview of the ESP32 Marauder
+## Özellikler / Features
 
-## FCC module identifiers
+### Arayüz & Kişiselleştirme (`#ifdef MARAUDER_CUSTOM_S3_OVERRIDE`)
+- **BURO Cyber-Tactical Tema Sistemi** (4 kalıcı tema — `Preferences` üzerinde saklanır):
+  - `Cyber-Tactical` *(Neon Turuncu `#FD20` / Elektrik Cyan `#07FF` / Koyu Slate `#10A2`)*
+  - `Matrix`
+  - `Crimson`
+  - `Ice Blue`
+- **3 Seçilebilir Açılış Ekranı (Boot Splash)**:
+  - `BURO Tactical` *(köşeleri kesik çerçeve, büyük **BURO** başlık, yükleme çubuğu, çift tık buzzer sesi)*
+  - `Cyber Shark` *(vektör köpekbalığı & dalga)*
+  - `BURO Skull` *(parlayan gözlü kurukafa + **BURO**)*
+- **128×160 Kart Düzeni Menü (Titremesiz / Flicker-Free)**:
+  - `0..18 px` üst durum çubuğu: solda **BURO**, ortada canlı nabız atan Wi-Fi/BLE durum noktası, sağda **DS1302** canlı `HH:MM` saat.
+  - 6 görünür yuvarlatılmış kart satırı, sol 3px vurgu çubuğu ve `>` göstergesi.
+  - Sağ kenarda 2px dinamik **Scrollbar** ve en altta **Footer** ipuçları.
+  - **Taktik Buzzer Geri Bildirimi**: Gezinmede `1800 Hz / 12 ms`, seçimde `2600 Hz / 25 ms`.
 
-The Device Info screen reports the FCC ID of the radio module fitted to supported JustCallMeKoko hardware. This is the module identifier, not a claim that every carrier-board or enclosure configuration has a separate end-product grant.
+### BURO Tools Alt Menüsü
+Harici sensör kütüphanesi kullanmadan (DS1302: 3-wire bit-banging, MPU6050: `<Wire.h>` 400 kHz Fast Mode) çalışan araçlar:
 
-| Hardware | Radio module | FCC ID |
-| --- | --- | --- |
-| Marauder v8, Marauder Mini v3, C5 Wardriver, C5 LowKey, BFFB v2 | ESP32-C5-WROOM-U | `2AC7Z-ESPC5WROOMU` |
-| Marauder v4, v6, v6.1, v7, original Mini, Marauder Kit | ESP32-WROOM-32U | `2AC7Z-ESP32WROOM32U` |
-| BFFB / Marauder Dev Board Pro | ESP32-WROOM-32E | `2AC7Z-ESP32WROOM32E` |
+| Araç | Açıklama |
+| :--- | :--- |
+| **Set Clock** | Joystick ile `HH:MM:SS` ve `DD/MM/YYYY` ayarlayıp DS1302'ye kaydetme |
+| **MPU6050 Monitor** | Accel X/Y/Z barları, Gyro X/Y/Z, sıcaklık (`°C`) ve **canlı hareketli/dönen eğim üçgeni** |
+| **Motion Alarm** | 3 sn kalibrasyon → `ARMED` → `>0.25g` harekette kırmızı alarm + non-blocking buzzer sireni |
+| **Digital Level** | `Pitch` / `Roll` açıları, yapay ufuk & baloncuk; ±1.5° tam düzde yeşil + onay tıkı |
+| **Tactical Timer** | `STOPWATCH` (tur/lap kayıtlı) ve `COUNTDOWN` (±30 sn, görsel + sesli alarm) |
+| **System Monitor** | Canlı RAM barı, `Uptime`, CPU MHz, Flash MB, Wi-Fi MAC ve çip sıcaklığı |
+| **SOS & Tone Gen** | Mors `... --- ...` acil sinyal + 200–5000 Hz ton üreteci |
+| **Cyber Snake** | 16×16 ızgaralı klasik yılan oyunu (`SCORE` / kalıcı `BEST`) |
+| **Theme / Splash** | Tema ve açılış ekranını anında değiştirip kalıcı kaydetme |
+| **Web UI** | `BURO-MARAUDER` (şifre: `buro1234`, `http://192.168.4.1`) yerleşik kontrol paneli |
 
-The legacy mappings are the closest modular approvals for the modules specified by the repository hardware designs. Confirm the module marking on a physical unit before using an FCC ID for labeling or compliance documentation. Third-party targets display `See hardware label` because their module or complete-device certification can vary by production revision.
+### Seri Port Komutu
+```text
+settime YYYY MM DD HH MM
+```
+Örnek: `settime 2026 12 24 23 15` → `[BURO] Time updated: 2026-12-24 23:15`
 
-# For Sale Now
-You can buy the ESP32 Marauder using [this link](https://www.justcallmekokollc.com)
+---
+
+## Donanım Pin Haritası (ESP32-S3)
+
+### 1.8" TFT Ekran (ST7735 - 128×160 SPI)
+| TFT Pini | ESP32-S3 |
+| :--- | :--- |
+| `TFT_CS` | GPIO 10 |
+| `TFT_RST` | GPIO 9 |
+| `TFT_DC` | GPIO 8 |
+| `TFT_MOSI` | GPIO 11 |
+| `TFT_SCLK` | GPIO 12 |
+| `VCC / BL` | 3.3V |
+| `GND` | Ortak GND |
+
+### Çevre Birimleri
+| Modül | Pin | Açıklama |
+| :--- | :--- | :--- |
+| **Joystick** | `VCC=5`, `X=1`, `Y=2`, `SW=4` | Sanal 3.3V (`HIGH`), ADC X/Y, `INPUT_PULLUP` |
+| **MPU6050 (I2C)** | `VCC=13`, `SDA=6`, `SCL=7` | Sanal 3.3V (`HIGH`), `0x68`, 400 kHz |
+| **DS1302 RTC** | `VCC=3`, `GND=20`, `CLK=15`, `DAT=16`, `RST=17` | 3-wire bit-banging *(GPIO 20 USB D+ notu: UART üzerinden kullanın)* |
+| **Buzzer** | `+=18`, `-=GND` | PWM / `tone()` |
+
+---
+
+## Derleme & Kurulum (Arduino IDE)
+
+1. `User_Setup_custom_s3.h` ve `User_Setup_Select.h` dosyalarını Arduino'nun `libraries/TFT_eSPI/` klasörüne kopyalayın.
+2. ESP32 Arduino Core **3.3.12** `platform.txt` içinde `compiler.c.elf.extra_flags=-Wl,-zmuldefs` ayarının bulunduğundan emin olun.
+3. Kart ayarları:
+   - **Board:** `ESP32S3 Dev Module`
+   - **Partition Scheme:** `Huge APP (3MB No OTA/1MB SPIFFS)`
+4. `esp32_marauder/esp32_marauder.ino` dosyasını açıp **Upload** edin.
+
+---
+
+## Emeği Geçenler / Credits
+- Mod & ESP32-S3 Donanım Uyarlaması: **Burak (`buro-dev`)**
+- Temel Proje: [ESP32 Marauder](https://github.com/justcallmekoko/ESP32Marauder) — *JustCallMeKoko*
