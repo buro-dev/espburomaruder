@@ -1,0 +1,17 @@
+
+.pio/
+.venv/
+coverage.xml
+.vscode/arduino.json
+.vscode/c_cpp_properties.json
+.vscode/settings.json
+esp32_marauder/.vscode/settings.json
+__pycache__/
+*.pyc
+*.zip
+pictures/
+mechanical/
+FlashFiles/
+PCBs/
+Release Bins/
+esp32_marauder/PreviousVersions/
