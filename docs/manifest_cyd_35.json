@@ -1,0 +1,16 @@
+﻿{
+  "name": "CYD 3.5 inch",
+  "version": "v1.22.0-BURO",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        { "path": "firmware/cyd_35/bootloader.bin", "offset": 4096 },
+        { "path": "firmware/cyd_35/partitions.bin", "offset": 32768 },
+        { "path": "firmware/cyd_35/boot_app0.bin", "offset": 57344 },
+        { "path": "firmware/cyd_35/firmware.bin", "offset": 65536 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+﻿{
+  "name": "Marauder v7",
+  "version": "v1.22.0-BURO",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        { "path": "firmware/marauder_v7/bootloader.bin", "offset": 4096 },
+        { "path": "firmware/marauder_v7/partitions.bin", "offset": 32768 },
+        { "path": "firmware/marauder_v7/boot_app0.bin", "offset": 57344 },
+        { "path": "firmware/marauder_v7/firmware.bin", "offset": 65536 }
+      ]
+    }
+  ]
+}

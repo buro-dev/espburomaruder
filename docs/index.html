@@ -254,12 +254,14 @@
       <h2>🔌 Web Flasher (Tarayıcıdan Yükle)</h2>
 
       <div class="tabs">
-        <button class="tab active" data-edition="full">BURO Full S3 <span class="badge ready">HAZIR</span></button>
-        <button class="tab" data-edition="lite">BURO Lite S3 (Smoochiee) <span class="badge pending">BIN GEREKLİ</span></button>
+        <button class="tab active" data-edition="buro">BURO S3 <span class="badge ready">1 HAZIR</span></button>
+        <button class="tab" data-edition="m5">M5Stack <span class="badge pending">5 PORT</span></button>
+        <button class="tab" data-edition="cyd">CYD <span class="badge pending">4 PORT</span></button>
+        <button class="tab" data-edition="marauder">Marauder <span class="badge pending">3 PORT</span></button>
       </div>
 
       <div class="sel-row">
-        <label for="displaySel" style="color:var(--muted);font-size:13px;">Ekran / Çözünürlük:</label>
+        <label for="displaySel" style="color:var(--muted);font-size:13px;">Kart / Ekran:</label>
         <select id="displaySel"></select>
       </div>
 
@@ -300,27 +302,173 @@
     }
 
     const PROFILES = {
-      full: {
+      buro: {
         options: [
-          { label: '1.8" ST7735 — 128×160 (SPI)', manifest: './manifest_buro_full.json', ready: true }
-        ],
-        pins: [
-          ['1.8" TFT ST7735', 'CS=10, RST=9, DC=8, MOSI=11, SCLK=12, BL=3.3V'],
-          ['Analog Joystick', 'VCC=5, X=1, Y=2, SW=4 (INPUT_PULLUP)'],
-          ['MPU6050 (I2C)', 'VCC=13, SDA=6, SCL=7 (0x68, 400 kHz)'],
-          ['DS1302 RTC', 'VCC=3, GND=20, CLK=15, DAT=16, RST=17'],
-          ['Buzzer (PWM)', 'GPIO 18']
+          {
+            label: 'BURO Full S3 — 1.8" ST7735 (128×160) [HAZIR]',
+            manifest: './manifest_buro_full.json',
+            ready: true,
+            pins: [
+              ['Çip', 'ESP32-S3 (bootloader @ 0x0)'],
+              ['1.8" TFT ST7735', 'CS=10, RST=9, DC=8, MOSI=11, SCLK=12, BL=3.3V'],
+              ['Analog Joystick', 'VCC=5, X=1, Y=2, SW=4 (INPUT_PULLUP)'],
+              ['MPU6050 (I2C)', 'VCC=13, SDA=6, SCL=7 (0x68, 400 kHz)'],
+              ['DS1302 RTC', 'VCC=3, GND=20, CLK=15, DAT=16, RST=17'],
+              ['Buzzer (PWM)', 'GPIO 18']
+            ]
+          },
+          {
+            label: 'BURO Lite S3 (Smoochiee) — 2.4" ILI9341 (240×320)',
+            manifest: './manifest_lite_240x320.json',
+            ready: false,
+            pins: [
+              ['Çip', 'ESP32-S3-N16R8 (bootloader @ 0x0)'],
+              ['2.4" TFT ILI9341', 'BL=6 (HIGH), RST=16, DC=15, MISO=8, MOSI=17, SCLK=18, CS=7'],
+              ['5-Yönlü Butonlar', 'SEL=0, UP=41, DOWN=40, RIGHT=38, LEFT=39 (INPUT_PULLUP)']
+            ]
+          },
+          {
+            label: 'BURO Lite S3 (Smoochiee) — 1.47" ST7789 (172×320)',
+            manifest: './manifest_lite_172x320.json',
+            ready: false,
+            pins: [
+              ['Çip', 'ESP32-S3-N16R8 (bootloader @ 0x0)'],
+              ['1.47" IPS ST7789', 'BL=6 (HIGH), RST=16, DC=15, MISO=8, MOSI=17, SCLK=18, CS=7'],
+              ['5-Yönlü Butonlar', 'SEL=0, UP=41, DOWN=40, RIGHT=38, LEFT=39 (INPUT_PULLUP)']
+            ]
+          }
         ]
       },
-      lite: {
+      m5: {
         options: [
-          { label: '2.4" ILI9341 — 240×320 (SPI)', manifest: './manifest_lite_240x320.json', ready: false },
-          { label: '1.47" ST7789 — 172×320 (SPI)', manifest: './manifest_lite_172x320.json', ready: false }
-        ],
-        pins: [
-          ['TFT Ekran (SPI)', 'BL=6 (HIGH), RST=16, DC=15, MISO=8, MOSI=17, SCLK=18, CS=7'],
-          ['5-Yönlü Butonlar', 'SEL=0, UP=41, DOWN=40, RIGHT=38, LEFT=39 (INPUT_PULLUP)'],
-          ['Kaldırılan Modüller', 'BURO Tools, DS1302, MPU6050, Buzzer, Web UI, SD, GPS']
+          {
+            label: 'M5Stack Cardputer — 1.14" ST7789 (135×240)',
+            manifest: './manifest_cardputer.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_CARDPUTER / User_Setup_marauder_m5cardputer.h'],
+              ['Çip', 'ESP32-S3 (bootloader @ 0x0)'],
+              ['Giriş', 'Dahili klavye (MATRIX)']
+            ]
+          },
+          {
+            label: 'M5Stack Cardputer ADV — 1.14" ST7789 (135×240)',
+            manifest: './manifest_cardputer_adv.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_CARDPUTER_ADV / User_Setup_marauder_m5cardputer_adv.h'],
+              ['Çip', 'ESP32-S3 (bootloader @ 0x0)'],
+              ['Giriş', 'TCA8418 I2C klavye']
+            ]
+          },
+          {
+            label: 'M5StickC Plus — 1.14" ST7789 (135×240)',
+            manifest: './manifest_m5stickc_plus.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_M5STICKC / User_Setup_marauder_m5stickc.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Güç / Giriş', 'AXP192 + 2 buton']
+            ]
+          },
+          {
+            label: 'M5StickC Plus2 — 1.14" ST7789 (135×240)',
+            manifest: './manifest_m5stickc_plus2.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_M5STICKCP2 / User_Setup_marauder_m5stickcp2.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', 'Dahili butonlar']
+            ]
+          },
+          {
+            label: 'M5Stack Core2 for AWS — 2.0" ILI9342 (320×240)',
+            manifest: './manifest_m5stack_core2.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_M5STACK_CORE2_AWS / User_Setup_m5stack_core2_aws.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', 'Kapasitif dokunmatik (FT6336) + AXP192']
+            ]
+          }
+        ]
+      },
+      cyd: {
+        options: [
+          {
+            label: 'CYD 2432S028 — 2.8" ILI9341 (320×240)',
+            manifest: './manifest_cyd_2432s028.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_CYD_MICRO / User_Setup_cyd_micro.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', 'XPT2046 dokunmatik']
+            ]
+          },
+          {
+            label: 'CYD 2432S028 (2USB) — 2.8" ST7789 (320×240)',
+            manifest: './manifest_cyd_2usb.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_CYD_2USB / User_Setup_cyd_2usb.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', 'XPT2046 dokunmatik']
+            ]
+          },
+          {
+            label: 'CYD 3.5" — ST7796 (320×480)',
+            manifest: './manifest_cyd_35.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_CYD_3_5_INCH / User_Setup_cyd_3_5_inch.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', 'Dokunmatik ekran']
+            ]
+          },
+          {
+            label: 'CYD 2432S024 Guition — 2.4" ILI9341 (320×240)',
+            manifest: './manifest_cyd_guition.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_CYD_GUITION / User_Setup_cyd_guition.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', 'Dokunmatik ekran']
+            ]
+          }
+        ]
+      },
+      marauder: {
+        options: [
+          {
+            label: 'Marauder Mini — ST7735 (128×128)',
+            manifest: './manifest_marauder_mini.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_MINI / User_Setup_marauder_mini.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', '5-yönlü buton']
+            ]
+          },
+          {
+            label: 'Marauder v6 / v6.1 — ILI9341 (240×320)',
+            manifest: './manifest_marauder_v6.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_V6 / User_Setup_og_marauder.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', 'XPT2046 dokunmatik']
+            ]
+          },
+          {
+            label: 'Marauder v7 — ILI9341 (240×320)',
+            manifest: './manifest_marauder_v7.json',
+            ready: false,
+            pins: [
+              ['Config / Setup', 'MARAUDER_V7 / User_Setup_dual_nrf24.h'],
+              ['Çip', 'ESP32 (bootloader @ 0x1000)'],
+              ['Giriş', '5-yönlü buton + dokunmatik']
+            ]
+          }
         ]
       }
     };
@@ -341,8 +489,6 @@
         opt.textContent = o.label;
         sel.appendChild(opt);
       });
-      pinTable.innerHTML = '<tr><th>Modül</th><th>ESP32-S3 Pinleri</th></tr>' +
-        p.pins.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
       applyOption(ed, 0);
     }
 
@@ -350,6 +496,8 @@
       const o = PROFILES[ed].options[idx];
       installer.setAttribute('manifest', o.manifest);
       warn.style.display = o.ready ? 'none' : 'block';
+      pinTable.innerHTML = '<tr><th>Özellik / Modül</th><th>Detay / Pinler</th></tr>' +
+        o.pins.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
     }
 
     tabs.forEach(t => t.addEventListener('click', () => renderEdition(t.dataset.edition)));
@@ -358,7 +506,7 @@
       applyOption(active, Number(sel.value));
     });
 
-    renderEdition('full');
+    renderEdition('buro');
   </script>
 </body>
 </html>

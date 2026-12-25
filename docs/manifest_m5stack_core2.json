@@ -1,0 +1,16 @@
+﻿{
+  "name": "M5Stack Core2 for AWS",
+  "version": "v1.22.0-BURO",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        { "path": "firmware/m5stack_core2/bootloader.bin", "offset": 4096 },
+        { "path": "firmware/m5stack_core2/partitions.bin", "offset": 32768 },
+        { "path": "firmware/m5stack_core2/boot_app0.bin", "offset": 57344 },
+        { "path": "firmware/m5stack_core2/firmware.bin", "offset": 65536 }
+      ]
+    }
+  ]
+}
