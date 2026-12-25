@@ -1,6 +1,31 @@
-# BURO Marauder S3
+<p align="center">
+  <img src="assets/buro_logo.jpg" alt="BURO Marauder S3 Logo" width="680" />
+</p>
 
-> **Modded by Burak** — Custom **ESP32-S3** port & Cyber-Tactical UI edition built on top of [justcallmekoko/ESP32Marauder](https://github.com/justcallmekoko/ESP32Marauder) (`v1.22.0-BURO`).
+<h1 align="center">BURO Marauder S3</h1>
+
+<p align="center">
+  <b>Modded by Burak</b> — Custom <b>ESP32-S3</b> port & Cyber-Tactical UI edition built on top of <a href="https://github.com/justcallmekoko/ESP32Marauder">justcallmekoko/ESP32Marauder</a> (<code>v1.22.0-BURO</code>).
+</p>
+
+---
+
+## Tema Önizleme: Cyber-Tactical
+
+| Token | RGB565 | Kullanım |
+| :--- | :---: | :--- |
+| `BURO_BG` | `0x0000` | Saf siyah karbon arka plan |
+| `BURO_PANEL` | `0x10A2` | Koyu slate panel & durum çubuğu |
+| `BURO_ORANGE` | `0xFD20` | Ana başlık, aktif seçim çerçevesi & vurgu |
+| `BURO_CYAN` | `0x07FF` | İkincil çizgiler, scrollbar & canlı saat |
+| `BURO_GREEN` | `0x07E0` | Aktif durum, hizalama & onay göstergesi |
+| `BURO_MUTED` | `0x7BEF` | Pasif menü öğeleri |
+| `BURO_ALERT` | `0xF800` | Uyarı & hareket alarmı |
+
+> Cihazdan çektiğin fotoğrafı `assets/device_photo.jpg` olarak ekleyebilirsin:
+> ```markdown
+> ![BURO Marauder S3 Hardware](assets/device_photo.jpg)
+> ```
 
 ---
 
