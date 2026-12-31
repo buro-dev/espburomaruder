@@ -43,6 +43,8 @@ namespace {
   uint8_t buro_last_bar_min = 255;
   int8_t buro_last_bar_state = -1;
   uint8_t buro_last_web_clients = 255;
+  uint8_t buro_web_theme_before = 0;
+  uint8_t buro_web_splash_before = 0;
   bool buro_tools_rebuild_pending = false;
   uint16_t buro_tools_restore_sel = 0;
 
@@ -191,7 +193,11 @@ void MenuFunctions::drawMiniMenuButton(int b, int x, bool selected, uint16_t tex
 #endif
 
 String MenuFunctions::menuLabelWindow(const String& name, uint16_t offset) {
-  const int16_t available_width = max(1, KEY_W - (2 * BUTTON_PADDING));
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int16_t available_width = max(1, SCREEN_WIDTH - 28);
+  #else
+    const int16_t available_width = max(1, KEY_W - (2 * BUTTON_PADDING));
+  #endif
 
   #ifdef HAS_MINI_SCREEN
     display_obj.tft.setFreeFont(NULL);
@@ -212,7 +218,11 @@ String MenuFunctions::menuLabelWindow(const String& name, uint16_t offset) {
 }
 
 uint16_t MenuFunctions::menuLabelMaxOffset(const String& name) {
-  const int16_t available_width = max(1, KEY_W - (2 * BUTTON_PADDING));
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int16_t available_width = max(1, SCREEN_WIDTH - 28);
+  #else
+    const int16_t available_width = max(1, KEY_W - (2 * BUTTON_PADDING));
+  #endif
   uint16_t max_offset = 0;
 
   #ifdef HAS_MINI_SCREEN
@@ -982,15 +992,16 @@ void MenuFunctions::main(uint32_t currentTime)
                 this->buttonNotSelected(current_menu->selected + 1 - this->menu_start_index, current_menu->selected + 1);
             }
             // Loop to end
-            else {
+            else if (current_menu->list->size() > 0) {
               current_menu->selected = current_menu->list->size() - 1;
               if (current_menu->selected >= BUTTON_SCREEN_LIMIT) {
                 this->buildButtons(current_menu, current_menu->selected + 1 - BUTTON_SCREEN_LIMIT);
                 this->displayCurrentMenu(current_menu->selected + 1 - BUTTON_SCREEN_LIMIT);
+              } else {
+                this->buttonSelected(current_menu->selected - this->menu_start_index, current_menu->selected);
+                if (!current_menu->list->get(this->menu_start_index).selected || (current_menu->list->get(this->menu_start_index).icon == SETTINGS && current_menu->list->get(this->menu_start_index).color == TFTLIGHTGREY))
+                  this->buttonNotSelected(0, this->menu_start_index);
               }
-              this->buttonSelected(current_menu->selected, current_menu->selected);
-              if (!current_menu->list->get(0).selected || (current_menu->list->get(0).icon == SETTINGS && current_menu->list->get(0).color == TFTLIGHTGREY))
-                this->buttonNotSelected(0, this->menu_start_index);
             }
           }
           else if ((wifi_scan_obj.currentScanMode == WIFI_PACKET_MONITOR) ||
@@ -3318,6 +3329,148 @@ void MenuFunctions::buildGeofenceActionMenu(uint8_t slot) {
 
     wifi_scan_obj.current_mini_kb_ssid = "";
 
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      // Clean, flicker-free BURO Mini Keyboard for 128x160 ST7735 + Analog Joystick
+      const BuroTheme& th = buro_hw.theme();
+      const uint16_t alpha_len = wifi_scan_obj.alfa.length();
+      if (this->mini_kb_index >= alpha_len) this->mini_kb_index = 0;
+
+      // Wait for release of button that opened the keyboard
+      while (c_btn.isPressedNow()) delay(10);
+      c_btn.justPressed();
+
+      uint32_t last_rep_ms = 0;
+      bool redraw = true;
+      TFT_eSPI& tft = display_obj.tft;
+
+      // Static frame
+      tft.fillScreen(th.bg);
+      tft.fillRect(0, 0, SCREEN_WIDTH, 16, th.panel);
+      tft.drawFastHLine(0, 16, SCREEN_WIDTH, th.secondary);
+      tft.setFreeFont(NULL);
+      tft.setTextSize(1);
+      tft.setTextColor(th.accent, th.panel);
+      tft.drawCentreString(do_pass ? "WIFI PASSWORD" : "ADD SSID", SCREEN_WIDTH / 2, 4, 1);
+
+      // Input box frame
+      tft.drawRoundRect(4, 24, SCREEN_WIDTH - 8, 22, 3, th.secondary);
+
+      // Help hints
+      tft.setTextColor(th.muted, th.bg);
+      tft.drawCentreString("L/R:Char  D/O:Add", SCREEN_WIDTH / 2, 102, 1);
+      tft.drawCentreString("U:Del", SCREEN_WIDTH / 2, 114, 1);
+      tft.setTextColor(th.ok, th.bg);
+      tft.drawCentreString("HOLD O: ENTER / OK", SCREEN_WIDTH / 2, 128, 1);
+      tft.setTextColor(th.alert, th.bg);
+      tft.drawCentreString("(Empty + Hold: Cancel)", SCREEN_WIDTH / 2, 142, 1);
+
+      while (true) {
+        uint32_t now_ms = millis();
+
+        // L/R character select (with hold auto-repeat)
+        bool l_now = l_btn.isPressedNow();
+        bool r_now = r_btn.isPressedNow();
+        if (l_btn.justPressed() || (l_now && now_ms - last_rep_ms >= 180)) {
+          this->mini_kb_index = (this->mini_kb_index > 0) ? (this->mini_kb_index - 1) : (alpha_len - 1);
+          last_rep_ms = now_ms;
+          buro_hw.tickScroll();
+          redraw = true;
+        }
+        if (r_btn.justPressed() || (r_now && now_ms - last_rep_ms >= 180)) {
+          this->mini_kb_index = (this->mini_kb_index + 1) % alpha_len;
+          last_rep_ms = now_ms;
+          buro_hw.tickScroll();
+          redraw = true;
+        }
+
+        // D: append character
+        if (d_btn.justPressed()) {
+          const uint16_t max_len = do_pass ? 63 : 32;
+          if (wifi_scan_obj.current_mini_kb_ssid.length() < max_len) {
+            wifi_scan_obj.current_mini_kb_ssid.concat(wifi_scan_obj.alfa.charAt(this->mini_kb_index));
+            buro_hw.tickSelect();
+            redraw = true;
+          }
+        }
+
+        // U: backspace
+        if (u_btn.justPressed()) {
+          if (wifi_scan_obj.current_mini_kb_ssid.length() > 0) {
+            wifi_scan_obj.current_mini_kb_ssid.remove(wifi_scan_obj.current_mini_kb_ssid.length() - 1);
+            buro_hw.tickScroll();
+            redraw = true;
+          }
+        }
+
+        // C: short press = add char, hold 800ms = submit/return
+        if (c_btn.justPressed()) {
+          uint32_t press_start = millis();
+          bool submit = false;
+          while (c_btn.isPressedNow()) {
+            if (millis() - press_start >= 800) {
+              submit = true;
+              break;
+            }
+            delay(5);
+          }
+          if (submit) {
+            while (c_btn.isPressedNow()) delay(5);
+            buro_hw.doubleChirp();
+            String result = wifi_scan_obj.current_mini_kb_ssid;
+            if (!do_pass && result != "") {
+              ssid s = {result, random(1, 12), {random(256), random(256), random(256), random(256), random(256), random(256)}, false};
+              ssids->unshift(s);
+              wifi_scan_obj.current_mini_kb_ssid = "";
+            }
+            tft.fillScreen(th.bg);
+            if (targetMenu && targetMenu->parentMenu) {
+              this->changeMenu(targetMenu->parentMenu, true);
+            }
+            return result;
+          } else {
+            const uint16_t max_len = do_pass ? 63 : 32;
+            if (wifi_scan_obj.current_mini_kb_ssid.length() < max_len) {
+              wifi_scan_obj.current_mini_kb_ssid.concat(wifi_scan_obj.alfa.charAt(this->mini_kb_index));
+              buro_hw.tickSelect();
+              redraw = true;
+            }
+          }
+        }
+
+        if (redraw) {
+          // Draw input text (last 18 chars)
+          tft.fillRect(6, 26, SCREEN_WIDTH - 12, 18, th.bg);
+          String vis = wifi_scan_obj.current_mini_kb_ssid;
+          if (vis.length() > 18) vis = vis.substring(vis.length() - 18);
+          tft.setTextSize(1);
+          tft.setTextColor(TFT_WHITE, th.bg);
+          tft.drawString(vis + "_", 9, 31, 1);
+
+          // Draw prev / current / next character selector
+          uint16_t prev_i = (this->mini_kb_index > 0) ? (this->mini_kb_index - 1) : (alpha_len - 1);
+          uint16_t next_i = (this->mini_kb_index + 1) % alpha_len;
+          char c_prev[2] = { wifi_scan_obj.alfa.charAt(prev_i), '\0' };
+          char c_cur[2]  = { wifi_scan_obj.alfa.charAt(this->mini_kb_index), '\0' };
+          char c_next[2] = { wifi_scan_obj.alfa.charAt(next_i), '\0' };
+
+          tft.fillRect(10, 56, 108, 36, th.bg);
+          tft.setTextSize(2);
+          tft.setTextColor(th.muted, th.bg);
+          tft.drawCentreString(c_prev, 26, 66, 1);
+          tft.drawCentreString(c_next, 102, 66, 1);
+
+          tft.fillRoundRect(46, 56, 36, 34, 5, th.panel);
+          tft.drawRoundRect(46, 56, 36, 34, 5, th.accent);
+          tft.setTextSize(3);
+          tft.setTextColor(th.accent, th.panel);
+          tft.drawCentreString(c_cur, 64, 62, 1);
+
+          redraw = false;
+        }
+        delay(10);
+      }
+    #endif
+
     #ifdef MARAUDER_POOM
       // Compact six-button editor for POOM. The generic Mini keyboard help
       // consumes more than 64 pixels vertically and has no Back-button path.
@@ -4156,6 +4309,10 @@ void MenuFunctions::buildWiFiGeneralMenu()
   #endif
   #if (!defined(HAS_TOUCH) && defined(HAS_BUTTONS))
     this->addNodes(&wifiGeneralMenu, text_table1[1], TFTNAVY, KEYBOARD_ICO, [this](){
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        miniKbMenu.parentMenu = &wifiGeneralMenu;
+        miniKbMenu.name = "Add SSID";
+      #endif
       this->changeMenu(&miniKbMenu, true);
       #ifdef HAS_MINI_KB
         this->miniKeyboard(&miniKbMenu);
@@ -4363,6 +4520,26 @@ void MenuFunctions::buildWiFiGeneralMenu()
 
     this->addNodes(&wifiGeneralMenu, "Join WiFi", TFTWHITE, KEYBOARD_ICO, [this](){
 
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        if (access_points->size() == 0) {
+          const BuroTheme& th = buro_hw.theme();
+          display_obj.tft.fillScreen(th.bg);
+          display_obj.tft.drawRoundRect(6, 44, SCREEN_WIDTH - 12, 68, 5, th.accent);
+          display_obj.tft.setFreeFont(NULL);
+          display_obj.tft.setTextSize(1);
+          display_obj.tft.setTextColor(th.accent, th.bg);
+          display_obj.tft.drawCentreString("NO AP FOUND!", SCREEN_WIDTH / 2, 58, 1);
+          display_obj.tft.setTextColor(TFT_WHITE, th.bg);
+          display_obj.tft.drawCentreString("Run Scan APs first", SCREEN_WIDTH / 2, 76, 1);
+          display_obj.tft.setTextColor(th.muted, th.bg);
+          display_obj.tft.drawCentreString("WiFi > Sniffers", SCREEN_WIDTH / 2, 92, 1);
+          buro_hw.beep(1000, 120);
+          delay(1600);
+          this->changeMenu(&wifiGeneralMenu, true);
+          return;
+        }
+      #endif
+
       wifiAPMenu.parentMenu = &wifiGeneralMenu;
 
       // Add the back button
@@ -4378,49 +4555,95 @@ void MenuFunctions::buildWiFiGeneralMenu()
         this->addNodes(&wifiAPMenu, label.c_str(), TFTCYAN, 255, [this, i](){
           // Join WiFi using mini keyboard
           #ifdef HAS_MINI_KB
-            #ifdef MARAUDER_POOM
-              // Return to the AP picker, not the adjacent WiFi actions, when
-              // the editor exits or is cancelled.
-              miniKbMenu.parentMenu = &wifiAPMenu;
-              miniKbMenu.name = "WiFi password";
-            #endif
-            this->changeMenu(&miniKbMenu, true);
-            String password = this->miniKeyboard(&miniKbMenu, true);
-            if (password != "") {
-              Serial.println("Using SSID: " + (String)access_points->get(i).essid);
-              #ifndef MARAUDER_POOM
-                wifi_scan_obj.currentScanMode = LV_JOIN_WIFI;
-                wifi_scan_obj.StartScan(LV_JOIN_WIFI, TFT_YELLOW);
-              #else
-                display_obj.clearScreen();
-                display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-                display_obj.tft.drawString("Connecting to:", 0, 12, 1);
-                display_obj.tft.drawString(screenName(access_points->get(i).essid).substring(0, 21), 0, 24, 1);
-                display_obj.tft.display(true);
-              #endif
-              const bool connected = wifi_scan_obj.joinWiFi(access_points->get(i).essid, password);
-              #ifdef MARAUDER_POOM
-                display_obj.clearScreen();
-                display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-                display_obj.tft.drawCentreString(connected ? "Connected" : "Connection failed",
-                                                 SCREEN_WIDTH / 2, 20, 1);
-                display_obj.tft.drawCentreString(screenName(access_points->get(i).essid).substring(0, 21),
-                                                 SCREEN_WIDTH / 2, 34, 1);
-                display_obj.tft.display(true);
-                delay(1000);
-              #endif
-              if (wifi_scan_obj.hasPendingWifiCredential()) {
-                this->buildSavedWifiMenu(true);
-                this->changeMenu(&savedWifiMenu, true);
+            #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+              const bool is_open_ap = (access_points->get(i).sec == WIFI_SECURITY_OPEN);
+              String password = "";
+              bool proceed = is_open_ap;
+              if (!is_open_ap) {
+                miniKbMenu.parentMenu = &wifiAPMenu;
+                miniKbMenu.name = "WiFi password";
+                this->changeMenu(&miniKbMenu, true);
+                password = this->miniKeyboard(&miniKbMenu, true);
+                proceed = (password != "");
               }
-              else {
-                this->changeMenu(&wifiGeneralMenu, true);
-              }
-            }
-            #ifdef MARAUDER_POOM
-              else {
+              if (proceed) {
+                Serial.println("Using SSID: " + (String)access_points->get(i).essid);
+                display_obj.clearScreen();
+                display_obj.tft.setFreeFont(NULL);
+                display_obj.tft.setTextSize(1);
+                display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
+                display_obj.tft.drawCentreString("Connecting to:", SCREEN_WIDTH / 2, 46, 1);
+                display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+                display_obj.tft.drawCentreString(screenName(access_points->get(i).essid).substring(0, 20), SCREEN_WIDTH / 2, 62, 1);
+                const bool connected = wifi_scan_obj.joinWiFi(access_points->get(i).essid, password, false);
+                display_obj.clearScreen();
+                display_obj.tft.setTextColor(connected ? TFT_GREEN : TFT_RED, TFT_BLACK);
+                display_obj.tft.drawCentreString(connected ? "Connected!" : "Connection failed", SCREEN_WIDTH / 2, 48, 1);
+                display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+                display_obj.tft.drawCentreString(screenName(access_points->get(i).essid).substring(0, 20),
+                                                 SCREEN_WIDTH / 2, 66, 1);
+                if (connected) {
+                  display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
+                  display_obj.tft.drawCentreString(WiFi.localIP().toString().c_str(), SCREEN_WIDTH / 2, 84, 1);
+                }
+                buro_hw.beep(connected ? 2600 : 600, connected ? 90 : 180);
+                delay(1500);
+                if (wifi_scan_obj.hasPendingWifiCredential()) {
+                  this->buildSavedWifiMenu(true);
+                  this->changeMenu(&savedWifiMenu, true);
+                } else {
+                  wifi_scan_obj.currentScanMode = WIFI_SCAN_OFF;
+                  this->changeMenu(&wifiGeneralMenu, true);
+                }
+              } else {
                 this->changeMenu(&wifiAPMenu, true);
               }
+            #else
+              #if defined(MARAUDER_POOM)
+                // Return to the AP picker, not the adjacent WiFi actions, when
+                // the editor exits or is cancelled.
+                miniKbMenu.parentMenu = &wifiAPMenu;
+                miniKbMenu.name = "WiFi password";
+              #endif
+              this->changeMenu(&miniKbMenu, true);
+              String password = this->miniKeyboard(&miniKbMenu, true);
+              if (password != "") {
+                Serial.println("Using SSID: " + (String)access_points->get(i).essid);
+                #if !defined(MARAUDER_POOM)
+                  wifi_scan_obj.currentScanMode = LV_JOIN_WIFI;
+                  wifi_scan_obj.StartScan(LV_JOIN_WIFI, TFT_YELLOW);
+                #else
+                  display_obj.clearScreen();
+                  display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+                  display_obj.tft.drawString("Connecting to:", 0, 12, 1);
+                  display_obj.tft.drawString(screenName(access_points->get(i).essid).substring(0, 21), 0, 24, 1);
+                  display_obj.tft.display(true);
+                #endif
+                const bool connected = wifi_scan_obj.joinWiFi(access_points->get(i).essid, password);
+                #if defined(MARAUDER_POOM)
+                  display_obj.clearScreen();
+                  display_obj.tft.setTextColor(connected ? TFT_GREEN : TFT_RED, TFT_BLACK);
+                  const char* connectionStatus = connected ? "Connected" : "Connection failed";
+                  display_obj.tft.drawCentreString(connectionStatus, SCREEN_WIDTH / 2, 56, 1);
+                  display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+                  display_obj.tft.drawCentreString(screenName(access_points->get(i).essid).substring(0, 20),
+                                                   SCREEN_WIDTH / 2, 72, 1);
+                  display_obj.tft.display(true);
+                  delay(1200);
+                #endif
+                if (wifi_scan_obj.hasPendingWifiCredential()) {
+                  this->buildSavedWifiMenu(true);
+                  this->changeMenu(&savedWifiMenu, true);
+                }
+                else {
+                  this->changeMenu(&wifiGeneralMenu, true);
+                }
+              }
+              #if defined(MARAUDER_POOM)
+                else {
+                  this->changeMenu(&wifiAPMenu, true);
+                }
+              #endif
             #endif
           #endif
 
@@ -4454,6 +4677,25 @@ void MenuFunctions::buildWiFiGeneralMenu()
     });
 
     this->addNodes(&wifiGeneralMenu, "Start AP", TFTGREEN, KEYBOARD_ICO, [this](){
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        if (ssids->size() == 0) {
+          const BuroTheme& th = buro_hw.theme();
+          display_obj.tft.fillScreen(th.bg);
+          display_obj.tft.drawRoundRect(6, 44, SCREEN_WIDTH - 12, 68, 5, th.accent);
+          display_obj.tft.setFreeFont(NULL);
+          display_obj.tft.setTextSize(1);
+          display_obj.tft.setTextColor(th.accent, th.bg);
+          display_obj.tft.drawCentreString("NO SSID FOUND!", SCREEN_WIDTH / 2, 58, 1);
+          display_obj.tft.setTextColor(TFT_WHITE, th.bg);
+          display_obj.tft.drawCentreString("Add SSID first", SCREEN_WIDTH / 2, 76, 1);
+          display_obj.tft.setTextColor(th.muted, th.bg);
+          display_obj.tft.drawCentreString("WiFi > General", SCREEN_WIDTH / 2, 92, 1);
+          buro_hw.beep(1000, 120);
+          delay(1600);
+          this->changeMenu(&wifiGeneralMenu, true);
+          return;
+        }
+      #endif
       ssidsMenu.parentMenu = &wifiGeneralMenu;
 
       // Add the back button
@@ -4467,17 +4709,50 @@ void MenuFunctions::buildWiFiGeneralMenu()
         // This is the menu node
         const String label = screenName(ssids->get(i).essid);
         this->addNodes(&ssidsMenu, label.c_str(), TFTCYAN, 255, [this, i](){
-          // Join WiFi using mini keyboard
+          // Start AP using mini keyboard
           #ifdef HAS_MINI_KB
-            this->changeMenu(&miniKbMenu, true);
-            String password = this->miniKeyboard(&miniKbMenu, true);
-            if (password != "") {
-              Serial.println("Using SSID: " + (String)ssids->get(i).essid);
-              wifi_scan_obj.currentScanMode = LV_JOIN_WIFI;
-              wifi_scan_obj.StartScan(LV_JOIN_WIFI, TFT_YELLOW);
-              wifi_scan_obj.startWiFi(ssids->get(i).essid, password);
-              this->changeMenu(current_menu, true);
-            }
+            #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+              miniKbMenu.parentMenu = &ssidsMenu;
+              miniKbMenu.name = "AP password";
+              this->changeMenu(&miniKbMenu, true);
+              String password = this->miniKeyboard(&miniKbMenu, true);
+              if (password == "") {
+                this->changeMenu(&ssidsMenu, true);
+                return;
+              }
+              if (password.length() < 8) {
+                display_obj.clearScreen();
+                display_obj.tft.setTextColor(TFT_RED, TFT_BLACK);
+                display_obj.tft.drawCentreString("Pass min 8 chars!", SCREEN_WIDTH / 2, 68, 1);
+                buro_hw.beep(600, 180);
+                delay(1400);
+                this->changeMenu(&ssidsMenu, true);
+                return;
+              }
+              Serial.println("Starting AP SSID: " + (String)ssids->get(i).essid);
+              const bool ok = wifi_scan_obj.startWiFi(ssids->get(i).essid, password, false);
+              display_obj.clearScreen();
+              display_obj.tft.setTextColor(ok ? TFT_GREEN : TFT_RED, TFT_BLACK);
+              display_obj.tft.drawCentreString(ok ? "AP Started!" : "AP start failed", SCREEN_WIDTH / 2, 52, 1);
+              if (ok) {
+                display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
+                display_obj.tft.drawCentreString(WiFi.softAPIP().toString().c_str(), SCREEN_WIDTH / 2, 72, 1);
+              }
+              buro_hw.beep(ok ? 2600 : 600, ok ? 90 : 180);
+              delay(1500);
+              wifi_scan_obj.currentScanMode = WIFI_SCAN_OFF;
+              this->changeMenu(ok ? &wifiGeneralMenu : &ssidsMenu, true);
+            #else
+              this->changeMenu(&miniKbMenu, true);
+              String password = this->miniKeyboard(&miniKbMenu, true);
+              if (password != "") {
+                Serial.println("Using SSID: " + (String)ssids->get(i).essid);
+                wifi_scan_obj.currentScanMode = LV_JOIN_WIFI;
+                wifi_scan_obj.StartScan(LV_JOIN_WIFI, TFT_YELLOW);
+                wifi_scan_obj.startWiFi(ssids->get(i).essid, password);
+                this->changeMenu(current_menu, true);
+              }
+            #endif
           #endif
 
           // Join WiFi using touch screen keyboard
@@ -4513,6 +4788,10 @@ void MenuFunctions::buildWiFiGeneralMenu()
   this->addNodes(&wifiGeneralMenu, "Shutdown WiFi", TFTRED, 0, [this]() {
     WiFi.softAPdisconnect(true); // Also shut down the SoftAP if it is running
 	WiFi.disconnect(true);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      WiFi.mode(WIFI_OFF);
+      wifi_scan_obj.wifi_connected = false;
+    #endif
     delay(100);
     wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
     this->changeMenu(current_menu, true);
@@ -6560,7 +6839,23 @@ void MenuFunctions::buildBuroToolsMenu() {
 
   this->addNodes(&buroToolsMenu, "Web UI", TFTCYAN, 0, [this]() {
     buro_last_web_clients = 255;
-    buro_hw.startWebUI();
+    buro_web_theme_before = buro_hw.getThemeId();
+    buro_web_splash_before = buro_hw.getSplashId();
+    if (!buro_hw.startWebUI()) {
+      const BuroTheme& th = buro_hw.theme();
+      display_obj.tft.fillScreen(th.bg);
+      display_obj.tft.drawRoundRect(6, 44, SCREEN_WIDTH - 12, 68, 5, th.alert);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setTextColor(th.alert, th.bg);
+      display_obj.tft.drawCentreString("WEB UI FAILED!", SCREEN_WIDTH / 2, 64, 1);
+      display_obj.tft.setTextColor(TFT_WHITE, th.bg);
+      display_obj.tft.drawCentreString("SoftAP start error", SCREEN_WIDTH / 2, 82, 1);
+      buro_hw.beep(600, 180);
+      delay(1400);
+      this->changeMenu(&buroToolsMenu, true);
+      return;
+    }
     buro_active_screen = BURO_SCREEN_WEB;
     this->drawBuroWebScreen(true);
   });
@@ -6631,12 +6926,12 @@ void MenuFunctions::drawBuroClockScreen(bool full_redraw) {
     tft.setFreeFont(NULL);
     tft.setTextSize(1);
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawCentreString("SET CLOCK", SCREEN_WIDTH / 2, 16, 1);
-    tft.drawFastHLine(8, 27, SCREEN_WIDTH - 16, TFT_DARKCYAN);
+    tft.drawCentreString("SET CLOCK", SCREEN_WIDTH / 2, 20, 1);
+    tft.drawFastHLine(8, 29, SCREEN_WIDTH - 16, TFT_DARKCYAN);
 
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-    tft.drawCentreString("L/R:Field U/D:Val", SCREEN_WIDTH / 2, 134, 1);
-    tft.drawCentreString("HOLD C: Back", SCREEN_WIDTH / 2, 146, 1);
+    tft.drawCentreString("L/R:Field U/D:Val", SCREEN_WIDTH / 2, 130, 1);
+    tft.drawCentreString("HOLD O: Back", SCREEN_WIDTH / 2, 144, 1);
   }
 
   // Highlighted field helper
@@ -6677,34 +6972,34 @@ void MenuFunctions::drawBuroClockScreen(bool full_redraw) {
 
   // DD / MM / YYYY
   snprintf(buf, sizeof(buf), "%02u", buro_edit_dt.day);
-  drawField(6, 70, 28, 22, buf, 2, 1);
+  drawField(6, 68, 28, 22, buf, 2, 1);
 
   tft.setTextSize(1);
   tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  tft.drawString("/", 36, 77, 1);
+  tft.drawString("/", 36, 75, 1);
 
   snprintf(buf, sizeof(buf), "%02u", buro_edit_dt.month);
-  drawField(44, 70, 28, 22, buf, 3, 1);
+  drawField(44, 68, 28, 22, buf, 3, 1);
 
   tft.setTextSize(1);
   tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  tft.drawString("/", 74, 77, 1);
+  tft.drawString("/", 74, 75, 1);
 
   snprintf(buf, sizeof(buf), "%04u", buro_edit_dt.year);
-  drawField(82, 70, 40, 22, buf, 4, 1);
+  drawField(82, 68, 40, 22, buf, 4, 1);
 
   // [SAVE] button
   bool save_sel = (buro_edit_field == 5);
   uint16_t s_bg = save_sel ? TFT_GREEN : TFT_BLACK;
   uint16_t s_fg = save_sel ? TFT_BLACK : TFT_GREEN;
-  tft.fillRoundRect(24, 102, 80, 22, 4, s_bg);
-  tft.drawRoundRect(24, 102, 80, 22, 4, save_sel ? TFT_WHITE : TFT_GREEN);
+  tft.fillRoundRect(24, 99, 80, 22, 4, s_bg);
+  tft.drawRoundRect(24, 99, 80, 22, 4, save_sel ? TFT_WHITE : TFT_GREEN);
   tft.setTextSize(1);
   tft.setTextColor(s_fg, s_bg);
   if (millis() < buro_saved_banner_until) {
-    tft.drawCentreString("SAVED!", SCREEN_WIDTH / 2, 109, 1);
+    tft.drawCentreString("SAVED!", SCREEN_WIDTH / 2, 106, 1);
   } else {
-    tft.drawCentreString("[ SAVE ]", SCREEN_WIDTH / 2, 109, 1);
+    tft.drawCentreString("[ SAVE ]", SCREEN_WIDTH / 2, 106, 1);
   }
 }
 
@@ -6767,24 +7062,24 @@ void MenuFunctions::drawBuroMpuScreen(bool full_redraw) {
   float ty = constrain(d.ay, -1.0f, 1.0f) * 8.0f;
   int16_t cx = 100 + (int16_t)tx;
   int16_t cy = 55 + (int16_t)ty;
-  int16_t p0x = cx + (int16_t)(cosf(angle) * 11.0f);
-  int16_t p0y = cy + (int16_t)(sinf(angle) * 11.0f);
-  int16_t p1x = cx + (int16_t)(cosf(angle + 2.4f) * 8.0f);
-  int16_t p1y = cy + (int16_t)(sinf(angle + 2.4f) * 8.0f);
-  int16_t p2x = cx + (int16_t)(cosf(angle - 2.4f) * 8.0f);
-  int16_t p2y = cy + (int16_t)(sinf(angle - 2.4f) * 8.0f);
+  int16_t p0x = constrain((int16_t)(cx + (int16_t)(cosf(angle) * 11.0f)), (int16_t)78, (int16_t)121);
+  int16_t p0y = constrain((int16_t)(cy + (int16_t)(sinf(angle) * 11.0f)), (int16_t)35, (int16_t)74);
+  int16_t p1x = constrain((int16_t)(cx + (int16_t)(cosf(angle + 2.4f) * 8.0f)), (int16_t)78, (int16_t)121);
+  int16_t p1y = constrain((int16_t)(cy + (int16_t)(sinf(angle + 2.4f) * 8.0f)), (int16_t)35, (int16_t)74);
+  int16_t p2x = constrain((int16_t)(cx + (int16_t)(cosf(angle - 2.4f) * 8.0f)), (int16_t)78, (int16_t)121);
+  int16_t p2y = constrain((int16_t)(cy + (int16_t)(sinf(angle - 2.4f) * 8.0f)), (int16_t)35, (int16_t)74);
   tft.fillTriangle(p0x, p0y, p1x, p1y, p2x, p2y, th.accent);
   tft.drawTriangle(p0x, p0y, p1x, p1y, p2x, p2y, TFT_WHITE);
 
-  // Numeric readouts
+  // Numeric readouts (sized to fit inside 128px width)
   char buf[32];
   tft.setTextColor(TFT_WHITE, th.bg);
-  snprintf(buf, sizeof(buf), "X:%+.2f Y:%+.2f Z:%+.2f", d.ax, d.ay, d.az);
+  snprintf(buf, sizeof(buf), "%+.2f %+.2f %+.2f", d.ax, d.ay, d.az);
   tft.fillRect(2, 84, SCREEN_WIDTH - 4, 10, th.bg);
   tft.drawCentreString(buf, SCREEN_WIDTH / 2, 85, 1);
 
   tft.setTextColor(th.muted, th.bg);
-  snprintf(buf, sizeof(buf), "GX:%+4.0f GY:%+4.0f GZ:%+4.0f", d.gx, d.gy, d.gz);
+  snprintf(buf, sizeof(buf), "G:%+4.0f %+4.0f %+4.0f", d.gx, d.gy, d.gz);
   tft.fillRect(2, 100, SCREEN_WIDTH - 4, 10, th.bg);
   tft.drawCentreString(buf, SCREEN_WIDTH / 2, 101, 1);
 
@@ -6881,22 +7176,52 @@ void MenuFunctions::handleBuroToolsScreen(uint32_t currentTime) {
       switch (buro_edit_field) {
         case 0: buro_edit_dt.hour   = (buro_edit_dt.hour + 1) % 24; break;
         case 1: buro_edit_dt.minute = (buro_edit_dt.minute + 1) % 60; break;
-        case 2: buro_edit_dt.day    = (buro_edit_dt.day >= 31) ? 1 : (buro_edit_dt.day + 1); break;
-        case 3: buro_edit_dt.month  = (buro_edit_dt.month >= 12) ? 1 : (buro_edit_dt.month + 1); break;
-        case 4: buro_edit_dt.year   = (buro_edit_dt.year >= 2099) ? 2020 : (buro_edit_dt.year + 1); break;
+        case 2: {
+          uint8_t maxd = BuroHardware::daysInMonth(buro_edit_dt.year, buro_edit_dt.month);
+          buro_edit_dt.day = (buro_edit_dt.day >= maxd) ? 1 : (buro_edit_dt.day + 1);
+          break;
+        }
+        case 3: {
+          buro_edit_dt.month = (buro_edit_dt.month >= 12) ? 1 : (buro_edit_dt.month + 1);
+          uint8_t maxd = BuroHardware::daysInMonth(buro_edit_dt.year, buro_edit_dt.month);
+          if (buro_edit_dt.day > maxd) buro_edit_dt.day = maxd;
+          break;
+        }
+        case 4: {
+          buro_edit_dt.year = (buro_edit_dt.year >= 2099) ? 2000 : (buro_edit_dt.year + 1);
+          uint8_t maxd = BuroHardware::daysInMonth(buro_edit_dt.year, buro_edit_dt.month);
+          if (buro_edit_dt.day > maxd) buro_edit_dt.day = maxd;
+          break;
+        }
         default: break;
       }
+      buro_hw.tickScroll();
       dirty = true;
     }
     if (d_btn.justPressed()) {
       switch (buro_edit_field) {
         case 0: buro_edit_dt.hour   = (buro_edit_dt.hour == 0) ? 23 : (buro_edit_dt.hour - 1); break;
         case 1: buro_edit_dt.minute = (buro_edit_dt.minute == 0) ? 59 : (buro_edit_dt.minute - 1); break;
-        case 2: buro_edit_dt.day    = (buro_edit_dt.day <= 1) ? 31 : (buro_edit_dt.day - 1); break;
-        case 3: buro_edit_dt.month  = (buro_edit_dt.month <= 1) ? 12 : (buro_edit_dt.month - 1); break;
-        case 4: buro_edit_dt.year   = (buro_edit_dt.year <= 2000) ? 2099 : (buro_edit_dt.year - 1); break;
+        case 2: {
+          uint8_t maxd = BuroHardware::daysInMonth(buro_edit_dt.year, buro_edit_dt.month);
+          buro_edit_dt.day = (buro_edit_dt.day <= 1) ? maxd : (buro_edit_dt.day - 1);
+          break;
+        }
+        case 3: {
+          buro_edit_dt.month = (buro_edit_dt.month <= 1) ? 12 : (buro_edit_dt.month - 1);
+          uint8_t maxd = BuroHardware::daysInMonth(buro_edit_dt.year, buro_edit_dt.month);
+          if (buro_edit_dt.day > maxd) buro_edit_dt.day = maxd;
+          break;
+        }
+        case 4: {
+          buro_edit_dt.year = (buro_edit_dt.year <= 2000) ? 2099 : (buro_edit_dt.year - 1);
+          uint8_t maxd = BuroHardware::daysInMonth(buro_edit_dt.year, buro_edit_dt.month);
+          if (buro_edit_dt.day > maxd) buro_edit_dt.day = maxd;
+          break;
+        }
         default: break;
       }
+      buro_hw.tickScroll();
       dirty = true;
     }
     if (c_pressed && buro_edit_field == 5) {
@@ -6907,7 +7232,7 @@ void MenuFunctions::handleBuroToolsScreen(uint32_t currentTime) {
       buro_hw.beep(2400, 90);
       dirty = true;
     }
-    if (buro_saved_banner_until != 0 && currentTime >= buro_saved_banner_until) {
+    if (buro_saved_banner_until != 0 && (int32_t)(currentTime - buro_saved_banner_until) >= 0) {
       buro_saved_banner_until = 0;
       dirty = true;
     }
@@ -6918,6 +7243,7 @@ void MenuFunctions::handleBuroToolsScreen(uint32_t currentTime) {
   }
 
   if (buro_active_screen == BURO_SCREEN_MPU) {
+    c_btn.justPressed(); // keep hold tracking updated so HOLD O exits
     if (l_btn.justPressed() || c_btn.isHeld()) {
       exitToBuroMenu();
       return;
@@ -6940,11 +7266,18 @@ void MenuFunctions::handleBuroToolsScreen(uint32_t currentTime) {
       uint32_t elapsed = currentTime - buro_alarm_start_ms;
       if (elapsed >= 3000) {
         BuroMpuData d;
-        if (buro_hw.readMpu(d)) {
-          buro_ref_ax = d.ax;
-          buro_ref_ay = d.ay;
-          buro_ref_az = d.az;
+        if (!buro_hw.readMpu(d)) {
+          display_obj.tft.fillScreen(TFT_BLACK);
+          display_obj.tft.setTextColor(TFT_RED, TFT_BLACK);
+          display_obj.tft.drawCentreString("MPU6050 ERROR!", SCREEN_WIDTH / 2, 72, 1);
+          buro_hw.beep(600, 180);
+          delay(1200);
+          exitToBuroMenu();
+          return;
         }
+        buro_ref_ax = d.ax;
+        buro_ref_ay = d.ay;
+        buro_ref_az = d.az;
         buro_alarm_armed = true;
         buro_hw.beep(2600, 60);
         this->drawBuroAlarmScreen(true);
@@ -6987,7 +7320,13 @@ void MenuFunctions::handleBuroToolsScreen(uint32_t currentTime) {
   if (buro_active_screen == BURO_SCREEN_WEB) {
     if (c_btn.justPressed() || l_btn.justPressed()) {
       buro_hw.stopWebUI();
+      const bool changed = (buro_hw.getThemeId() != buro_web_theme_before) ||
+                           (buro_hw.getSplashId() != buro_web_splash_before);
       exitToBuroMenu();
+      if (changed) {
+        buro_tools_restore_sel = 6;
+        buro_tools_rebuild_pending = true;
+      }
       return;
     }
     if (currentTime - buro_last_tick_ms >= 500) {

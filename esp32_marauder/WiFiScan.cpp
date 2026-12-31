@@ -2437,9 +2437,18 @@ bool WiFiScan::joinWiFi(String ssid, String password, bool gui, bool save_creden
 
   //esp_wifi_set_mode(WIFI_IF_STA);
 
-  this->setMac();
-    
-  WiFi.begin(ssid.c_str(), password.c_str());
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    WiFi.setMinSecurity(password.length() > 0 ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN);
+    if ((this->sta_mac[0] & 0x01) == 0 &&
+        (this->sta_mac[0] | this->sta_mac[1] | this->sta_mac[2] |
+         this->sta_mac[3] | this->sta_mac[4] | this->sta_mac[5]) != 0) {
+      esp_wifi_set_mac(WIFI_IF_STA, this->sta_mac);
+    }
+    WiFi.begin(ssid.c_str(), password.length() > 0 ? password.c_str() : nullptr);
+  #else
+    this->setMac();
+    WiFi.begin(ssid.c_str(), password.c_str());
+  #endif
 
   #ifdef HAS_SCREEN
     if (gui) {
@@ -2467,7 +2476,11 @@ bool WiFiScan::joinWiFi(String ssid, String password, bool gui, bool save_creden
       }
     #endif
     count++;
-    if (count == 20)
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (count == 30)
+    #else
+      if (count == 20)
+    #endif
     {
       Serial.println(F("\nCould not connect to WiFi network"));
       #ifdef HAS_SCREEN
@@ -2516,13 +2529,15 @@ bool WiFiScan::joinSavedWiFi(bool gui) {
   const uint8_t count = settings_obj.getSavedWifiCount();
   if (count == 0) {
     Serial.println(F("There are no saved WiFi credentials"));
-    #if defined(HAS_SCREEN) && defined(MARAUDER_POOM)
+    #if defined(HAS_SCREEN) && (defined(MARAUDER_POOM) || defined(MARAUDER_CUSTOM_S3_OVERRIDE))
       if (gui) {
         display_obj.clearScreen();
         display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-        display_obj.tft.drawCentreString("No saved WiFi", SCREEN_WIDTH / 2, 22, 1);
-        display_obj.tft.display(true);
-        delay(1000);
+        display_obj.tft.drawCentreString("No saved WiFi", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 6, 1);
+        #ifdef MARAUDER_POOM
+          display_obj.tft.display(true);
+        #endif
+        delay(1200);
       }
     #endif
     return false;
@@ -2545,7 +2560,11 @@ bool WiFiScan::joinSavedWiFi(bool gui) {
   WiFi.disconnect(true);
   delay(100);
   WiFi.mode(WIFI_MODE_STA);
-  const int16_t network_count = WiFi.scanNetworks(false, true, false, 80);
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int16_t network_count = WiFi.scanNetworks(false, true, false, 120);
+  #else
+    const int16_t network_count = WiFi.scanNetworks(false, true, false, 80);
+  #endif
 
   // Keep only profile indexes and signal strengths. Credentials are loaded
   // transiently when a connection is actually attempted, and scan results are
@@ -2651,6 +2670,11 @@ bool WiFiScan::joinSavedWiFi(bool gui) {
   }
 
   Serial.println(F("Could not connect to any saved WiFi network"));
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    WiFi.disconnect(true);
+    delay(50);
+    WiFi.mode(WIFI_OFF);
+  #endif
   #ifdef HAS_SCREEN
     if (gui) {
       display_obj.clearScreen();
@@ -2712,12 +2736,31 @@ bool WiFiScan::startWiFi(String ssid, String password, bool gui) {
 
   this->setMac();
 
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    if (password.length() > 0 && password.length() < 8) {
+      Serial.println(F("AP password must be at least 8 characters"));
+      WiFi.mode(WIFI_OFF);
+      return false;
+    }
+    WiFi.removeEvent(eventId);
+  #endif
   eventId = WiFi.onEvent(WiFiScan::onWiFiEvent);
-    
-  if (password != "")
-    WiFi.softAP(ssid.c_str(), password.c_str());
-  else
-    WiFi.softAP(ssid.c_str());
+
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    bool ap_ok = (password != "")
+        ? WiFi.softAP(ssid.c_str(), password.c_str())
+        : WiFi.softAP(ssid.c_str());
+    if (!ap_ok) {
+      Serial.println(F("Failed to start SoftAP"));
+      WiFi.mode(WIFI_OFF);
+      return false;
+    }
+  #else
+    if (password != "")
+      WiFi.softAP(ssid.c_str(), password.c_str());
+    else
+      WiFi.softAP(ssid.c_str());
+  #endif
 
   #ifdef HAS_SCREEN
     if (gui) {

@@ -345,14 +345,6 @@ uint32_t currentTime  = 0;
   SDInterface sd_obj = SDInterface(&sharedSPI, SD_CS);
 #endif
 
-#ifdef MARAUDER_CUSTOM_S3_OVERRIDE
-  static void buzzerBeep(uint16_t freq, uint16_t duration_ms) {
-    tone(BUZZER_PIN, freq, duration_ms);
-    delay(duration_ms + 10);
-    noTone(BUZZER_PIN);
-  }
-#endif
-
 void setup()
 {
   randomSeed(esp_random());

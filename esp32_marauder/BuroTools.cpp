@@ -61,11 +61,11 @@ void enterLevel(TFT_eSPI& tft) {
 }
 
 bool updateLevel(uint32_t now_ms, TFT_eSPI& tft) {
+  c_btn.justPressed(); // update hold tracking before checking isHeld()
   if (l_btn.justPressed() || c_btn.isHeld()) {
     buro_hw.silenceBuzzer();
     return false;
   }
-  c_btn.justPressed(); // keep hold tracking alive
   if (now_ms - s_last_ms < 80) return true;
   s_last_ms = now_ms;
 
@@ -101,9 +101,17 @@ bool updateLevel(uint32_t now_ms, TFT_eSPI& tft) {
   int16_t dy = (int16_t)(sinf(r_rad) * 26.0f);
   tft.drawLine(64 - dx, py - dy, 64 + dx, py + dy, aligned ? th.ok : th.secondary);
 
-  // Moving bubble
-  int16_t bx = 64 + (int16_t)constrain(roll * 0.8f, -24.0f, 24.0f);
-  int16_t by = 66 + (int16_t)constrain(pitch * 0.8f, -24.0f, 24.0f);
+  // Moving bubble (clamped radially so outline stays inside r=36 inner circle)
+  float bxf = constrain(roll * 0.8f, -28.0f, 28.0f);
+  float byf = constrain(pitch * 0.8f, -28.0f, 28.0f);
+  float bmag = sqrtf(bxf * bxf + byf * byf);
+  if (bmag > 28.0f) {
+    float scale = 28.0f / bmag;
+    bxf *= scale;
+    byf *= scale;
+  }
+  int16_t bx = 64 + (int16_t)bxf;
+  int16_t by = 66 + (int16_t)byf;
   tft.fillCircle(bx, by, 4, aligned ? th.ok : th.accent);
   tft.drawCircle(bx, by, 4, TFT_WHITE);
 
@@ -297,6 +305,7 @@ bool updateTimer(uint32_t now_ms, TFT_eSPI& tft) {
   if (s_tm_countdown && s_tm_running) {
     uint32_t cur = s_tm_elapsed + (now_ms - s_tm_start_ms);
     if (cur >= s_tm_target_ms) {
+      s_tm_elapsed = s_tm_target_ms;
       s_tm_alarm = true;
       s_tm_running = false;
       s_tm_flash = true;
@@ -368,7 +377,7 @@ bool updateSysMon(uint32_t now_ms, TFT_eSPI& tft) {
   tft.drawString(buf, 6, 96, 1);
 
   tft.setTextColor(th.accent, th.bg);
-  tft.drawString("MAC:" + s_cached_mac, 6, 110, 1);
+  tft.drawString("M:" + s_cached_mac, 6, 110, 1);
 
   BuroMpuData m;
   if (buro_hw.readMpu(m)) {
@@ -475,7 +484,7 @@ bool updateSos(uint32_t now_ms, TFT_eSPI& tft) {
       if (!s_sos_active) noTone(BUZZER_PIN);
       drawSosUI(tft, false);
     }
-    if (s_sos_active && now_ms >= s_sos_next_ms) {
+    if (s_sos_active && (int32_t)(now_ms - s_sos_next_ms) >= 0) {
       bool on = (s_sos_step % 2 == 0);
       if (on) tone(BUZZER_PIN, 2400);
       else noTone(BUZZER_PIN);
@@ -518,6 +527,7 @@ struct Pt { int8_t x, y; };
 Pt s_sn_body[SN_MAX];
 int16_t s_sn_len = 3;
 int8_t s_sn_dx = 1, s_sn_dy = 0;
+int8_t s_sn_last_dx = 1, s_sn_last_dy = 0;
 Pt s_sn_food = {8, 8};
 uint16_t s_sn_score = 0;
 uint16_t s_sn_best = 0;
@@ -526,6 +536,17 @@ bool s_sn_over = false;
 void spawnFood() {
   for (int tries = 0; tries < 60; ++tries) {
     Pt f = { (int8_t)random(0, SN_COLS), (int8_t)random(0, SN_ROWS) };
+    bool hit = false;
+    for (int i = 0; i < s_sn_len; ++i) {
+      if (s_sn_body[i].x == f.x && s_sn_body[i].y == f.y) { hit = true; break; }
+    }
+    if (!hit) { s_sn_food = f; return; }
+  }
+  // Deterministic fallback so food never spawns inside the snake body
+  int start = (int)random(0, SN_COLS * SN_ROWS);
+  for (int off = 0; off < SN_COLS * SN_ROWS; ++off) {
+    int idx = (start + off) % (SN_COLS * SN_ROWS);
+    Pt f = { (int8_t)(idx % SN_COLS), (int8_t)(idx / SN_COLS) };
     bool hit = false;
     for (int i = 0; i < s_sn_len; ++i) {
       if (s_sn_body[i].x == f.x && s_sn_body[i].y == f.y) { hit = true; break; }
@@ -563,6 +584,7 @@ void resetSnake(TFT_eSPI& tft) {
   s_sn_body[1] = {5, 8};
   s_sn_body[2] = {4, 8};
   s_sn_dx = 1; s_sn_dy = 0;
+  s_sn_last_dx = 1; s_sn_last_dy = 0;
   s_sn_score = 0;
   s_sn_over = false;
   s_last_ms = millis();
@@ -590,21 +612,25 @@ bool updateSnake(uint32_t now_ms, TFT_eSPI& tft) {
     return true;
   }
 
-  if (u_btn.justPressed() && s_sn_dy == 0) { s_sn_dx = 0; s_sn_dy = -1; }
-  if (d_btn.justPressed() && s_sn_dy == 0) { s_sn_dx = 0; s_sn_dy = 1; }
-  if (l_btn.justPressed() && s_sn_dx == 0) { s_sn_dx = -1; s_sn_dy = 0; }
-  if (r_btn.justPressed() && s_sn_dx == 0) { s_sn_dx = 1; s_sn_dy = 0; }
-  if (c_btn.isHeld()) return false;
+  if (u_btn.justPressed() && s_sn_last_dy == 0) { s_sn_dx = 0; s_sn_dy = -1; }
+  if (d_btn.justPressed() && s_sn_last_dy == 0) { s_sn_dx = 0; s_sn_dy = 1; }
+  if (l_btn.justPressed() && s_sn_last_dx == 0) { s_sn_dx = -1; s_sn_dy = 0; }
+  if (r_btn.justPressed() && s_sn_last_dx == 0) { s_sn_dx = 1; s_sn_dy = 0; }
   c_btn.justPressed();
+  if (c_btn.isHeld()) return false;
 
   uint16_t step_ms = (s_sn_score >= 15) ? 95 : (s_sn_score >= 8 ? 120 : 145);
   if (now_ms - s_last_ms < step_ms) return true;
   s_last_ms = now_ms;
+  s_sn_last_dx = s_sn_dx;
+  s_sn_last_dy = s_sn_dy;
 
   Pt head = { (int8_t)(s_sn_body[0].x + s_sn_dx), (int8_t)(s_sn_body[0].y + s_sn_dy) };
+  bool ate = (head.x == s_sn_food.x && head.y == s_sn_food.y);
   bool hit = (head.x < 0 || head.x >= SN_COLS || head.y < 0 || head.y >= SN_ROWS);
   if (!hit) {
-    for (int i = 0; i < s_sn_len; ++i) {
+    int check_len = ate ? s_sn_len : (s_sn_len - 1);
+    for (int i = 0; i < check_len; ++i) {
       if (s_sn_body[i].x == head.x && s_sn_body[i].y == head.y) { hit = true; break; }
     }
   }
@@ -628,7 +654,6 @@ bool updateSnake(uint32_t now_ms, TFT_eSPI& tft) {
     return true;
   }
 
-  bool ate = (head.x == s_sn_food.x && head.y == s_sn_food.y);
   Pt tail = s_sn_body[s_sn_len - 1];
   if (!ate) {
     drawSnakeCell(tft, tail.x, tail.y, th.bg);

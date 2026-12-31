@@ -65,6 +65,7 @@ class BuroHardware {
 
   public:
     void begin();
+    static uint8_t daysInMonth(uint16_t year, uint8_t month);
 
     // DS1302 RTC
     bool readTime(BuroDateTime& out);

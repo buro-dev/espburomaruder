@@ -91,6 +91,7 @@ bool Switches::justPressed() {
 	// Button was JUST pressed
 	if (btn_state && !this->pressed) {
 		this->hold_init = millis();
+		this->isheld = false;
 		this->pressed = btn_state;
 		return true;
 	}

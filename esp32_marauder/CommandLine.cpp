@@ -739,7 +739,7 @@ void CommandLine::runCommand(String input) {
     // Search for channel set arg
     int ch_set = this->argSearch(&cmd_args, "-s");
 
-    if (ch_set != -1) {
+    if (ch_set != -1 && this->checkValueExists(&cmd_args, ch_set)) {
       wifi_scan_obj.set_channel = cmd_args.get(ch_set + 1).toInt();
       wifi_scan_obj.changeChannel();
       Serial.println(wifi_scan_obj.set_channel);
@@ -1969,7 +1969,16 @@ void CommandLine::runCommand(String input) {
     int ap_sw = this->argSearch(&cmd_args, "-a");
 
     if (ap_sw != -1) {
+      if (!this->checkValueExists(&cmd_args, ap_sw)) {
+        Serial.println(F("AP index required"));
+        return;
+      }
       int filter_ap = cmd_args.get(ap_sw + 1).toInt();
+      if (!this->inRange(access_points->size(), filter_ap)) {
+        Serial.print(F("Index not in range: "));
+        Serial.println(filter_ap);
+        return;
+      }
       wifi_scan_obj.RunAPInfo(filter_ap, false);
     }
     else {
@@ -1985,7 +1994,17 @@ void CommandLine::runCommand(String input) {
   }
   #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
   else if (cmd_args.get(0) == "settime") {
-    if (cmd_args.size() >= 6) {
+    auto isAllDigits = [](const String& s) -> bool {
+      if (s.length() == 0) return false;
+      for (size_t i = 0; i < s.length(); ++i) {
+        if (s[i] < '0' || s[i] > '9') return false;
+      }
+      return true;
+    };
+    if (cmd_args.size() >= 6 &&
+        isAllDigits(cmd_args.get(1)) && isAllDigits(cmd_args.get(2)) &&
+        isAllDigits(cmd_args.get(3)) && isAllDigits(cmd_args.get(4)) &&
+        isAllDigits(cmd_args.get(5))) {
       BuroDateTime dt;
       dt.year   = (uint16_t)cmd_args.get(1).toInt();
       dt.month  = (uint8_t)cmd_args.get(2).toInt();
@@ -1994,7 +2013,8 @@ void CommandLine::runCommand(String input) {
       dt.minute = (uint8_t)cmd_args.get(5).toInt();
       dt.second = 0;
       if (dt.year < 2000 || dt.year > 2099 || dt.month < 1 || dt.month > 12 ||
-          dt.day < 1 || dt.day > 31 || dt.hour > 23 || dt.minute > 59) {
+          dt.day < 1 || dt.day > BuroHardware::daysInMonth(dt.year, dt.month) ||
+          dt.hour > 23 || dt.minute > 59) {
         Serial.println(F("[BURO] Invalid date/time. Usage: settime YYYY MM DD HH MM"));
       } else {
         buro_hw.setTime(dt);
@@ -2013,7 +2033,16 @@ void CommandLine::runCommand(String input) {
     int s_sw  = this->argSearch(&cmd_args, "-s");
 
     if ((ap_sw != -1) && (pw_sw != -1)) {
+      if (!this->checkValueExists(&cmd_args, ap_sw) || !this->checkValueExists(&cmd_args, pw_sw)) {
+        Serial.println(F("Usage: join -a <ap_index> -p <password>"));
+        return;
+      }
       int index = cmd_args.get(ap_sw + 1).toInt();
+      if (!this->inRange(access_points->size(), index)) {
+        Serial.print(F("AP index not in range: "));
+        Serial.println(index);
+        return;
+      }
       String password = cmd_args.get(pw_sw + 1);
       AccessPoint access_point = access_points->get(index);
       Serial.println("Using SSID: " + (String)access_point.essid);
@@ -2057,9 +2086,10 @@ void CommandLine::runCommand(String input) {
 
       // If the filters parameter was specified
       if (filter_sw != -1) {
+        if (!this->checkValueExists(&cmd_args, filter_sw)) return;
         String filter_ap = cmd_args.get(filter_sw + 1);
         this->filterAccessPoints(filter_ap);
-      } else {
+      } else if (this->checkValueExists(&cmd_args, ap_sw)) {
         // Get list of indices
         LinkedList<String> ap_index = this->parseCommand(cmd_args.get(ap_sw + 1), ",");
 
@@ -2089,12 +2119,12 @@ void CommandLine::runCommand(String input) {
           // Mark APs as selected
           for (int i = 0; i < ap_index.size(); i++) {
             int index = ap_index.get(i).toInt();
-            AccessPoint access_point = access_points->get(index);
             if (!this->inRange(access_points->size(), index)) {
               Serial.print(F("Index not in range: "));
               Serial.println(index);
               continue;
             }
+            AccessPoint access_point = access_points->get(index);
             if (access_point.selected) {
               // Unselect "selected" ap
               AccessPoint new_ap = access_point;
@@ -2414,11 +2444,13 @@ void CommandLine::runCommand(String input) {
     if (add_sw != -1) {
       // Generate random
       if (gen_sw != -1) {
+        if (!this->checkValueExists(&cmd_args, gen_sw)) return;
         int gen_count = cmd_args.get(gen_sw + 1).toInt();
         wifi_scan_obj.generateSSIDs(gen_count);
       }
       // Add specific
       else if (spc_sw != -1) {
+        if (!this->checkValueExists(&cmd_args, spc_sw)) return;
         String essid = cmd_args.get(spc_sw + 1);
         wifi_scan_obj.addSSID(essid);
       }
@@ -2428,6 +2460,7 @@ void CommandLine::runCommand(String input) {
     }
     // Remove SSID
     else if (rem_sw != -1) {
+      if (!this->checkValueExists(&cmd_args, rem_sw)) return;
       int index = cmd_args.get(rem_sw + 1).toInt();
       if (!this->inRange(ssids->size(), index)) {
         Serial.print(F("Index not in range: "));

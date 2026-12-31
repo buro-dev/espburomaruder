@@ -281,7 +281,8 @@ bool EvilPortal::setAP(LinkedList<ssid>* ssids, LinkedList<AccessPoint>* access_
   }
 
   if (ap_config != "") {
-    strncpy(apName, ap_config.c_str(), MAX_AP_NAME_SIZE);
+    strncpy(apName, ap_config.c_str(), MAX_AP_NAME_SIZE - 1);
+    apName[MAX_AP_NAME_SIZE - 1] = '\0';
     this->has_ap = true;
     #ifndef MARAUDER_V8
       Serial.println(F("ap config set"));

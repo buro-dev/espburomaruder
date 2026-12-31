@@ -57,6 +57,22 @@ void test_pulldown_uses_high_as_pressed() {
   TEST_ASSERT_TRUE(button.justReleased());
 }
 
+void test_analog_low_threshold_is_pressed_below_threshold() {
+  Switches button(1, 1000, 1000, false);
+  arduino_test::setAnalogRead(999);
+  TEST_ASSERT_TRUE(button.justPressed());
+  arduino_test::setAnalogRead(1001);
+  TEST_ASSERT_TRUE(button.justReleased());
+}
+
+void test_analog_high_threshold_is_pressed_above_threshold() {
+  Switches button(2, 1000, 1000, true);
+  arduino_test::setAnalogRead(1001);
+  TEST_ASSERT_TRUE(button.justPressed());
+  arduino_test::setAnalogRead(999);
+  TEST_ASSERT_TRUE(button.justReleased());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_constructor_configures_pullup_and_accessors);
@@ -64,5 +80,7 @@ int main() {
   RUN_TEST(test_default_constructor_starts_released);
   RUN_TEST(test_pullup_press_hold_and_release_sequence);
   RUN_TEST(test_pulldown_uses_high_as_pressed);
+  RUN_TEST(test_analog_low_threshold_is_pressed_below_threshold);
+  RUN_TEST(test_analog_high_threshold_is_pressed_above_threshold);
   return UNITY_END();
 }

@@ -34,6 +34,16 @@ uint8_t BuroHardware::bcdToDec(uint8_t val) {
   return (uint8_t)(((val >> 4) * 10) + (val & 0x0F));
 }
 
+uint8_t BuroHardware::daysInMonth(uint16_t year, uint8_t month) {
+  static const uint8_t kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (month < 1 || month > 12) return 31;
+  if (month == 2) {
+    bool leap = ((year % 4 == 0) && (year % 100 != 0)) || (year % 400 == 0);
+    return leap ? 29 : 28;
+  }
+  return kDays[month - 1];
+}
+
 void BuroHardware::rtcWriteByte(uint8_t data) {
   pinMode(RTC_DAT, OUTPUT);
   for (uint8_t i = 0; i < 8; ++i) {
@@ -196,8 +206,8 @@ bool BuroHardware::readTime(BuroDateTime& out) {
   out.year  = (uint16_t)(2000 + bcdToDec(yr_raw));
 
   if (out.second > 59 || out.minute > 59 || out.hour > 23 ||
-      out.day < 1 || out.day > 31 || out.month < 1 || out.month > 12 ||
-      out.year < 2000 || out.year > 2099) {
+      out.month < 1 || out.month > 12 || out.year < 2000 || out.year > 2099 ||
+      out.day < 1 || out.day > daysInMonth(out.year, out.month)) {
     s_cached_dt_valid = false;
     return false;
   }
@@ -208,9 +218,10 @@ bool BuroHardware::readTime(BuroDateTime& out) {
 }
 
 void BuroHardware::setTime(const BuroDateTime& dt) {
-  uint8_t yr = (dt.year >= 2000 && dt.year <= 2099) ? (uint8_t)(dt.year - 2000) : 26;
+  uint16_t full_yr = (dt.year >= 2000 && dt.year <= 2099) ? dt.year : 2026;
+  uint8_t yr = (uint8_t)(full_yr - 2000);
   uint8_t mo = constrain(dt.month, 1, 12);
-  uint8_t da = constrain(dt.day, 1, 31);
+  uint8_t da = constrain(dt.day, 1, daysInMonth(full_yr, mo));
   uint8_t ho = (dt.hour <= 23) ? dt.hour : 0;
   uint8_t mi = (dt.minute <= 59) ? dt.minute : 0;
   uint8_t se = (dt.second <= 59) ? dt.second : 0;
@@ -363,9 +374,14 @@ poll();setInterval(poll,1000);
 
 bool BuroHardware::startWebUI() {
   if (web_active) return true;
-  WiFi.mode(WIFI_AP);
+  WiFi.disconnect(true);
+  delay(50);
+  if (!WiFi.mode(WIFI_AP)) return false;
   bool ok = WiFi.softAP("BURO-MARAUDER", "buro1234");
-  if (!ok) return false;
+  if (!ok) {
+    WiFi.mode(WIFI_OFF);
+    return false;
+  }
 
   if (!web_server) {
     web_server = new WebServer(80);
@@ -418,7 +434,7 @@ void BuroHardware::stopWebUI() {
     web_server->stop();
   }
   WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
+  WiFi.mode(WIFI_OFF);
   web_active = false;
   Serial.println(F("[BURO] Web UI stopped"));
 }

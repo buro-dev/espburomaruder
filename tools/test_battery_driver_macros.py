@@ -13,6 +13,11 @@ class BatteryDriverMacroTests(unittest.TestCase):
         cls.configs = configs_path.read_text(encoding="utf-8")
 
     def resolved_macros(self, target):
+        configs = self.configs.replace(
+            "  #define MARAUDER_CUSTOM_S3\n",
+            "  //#define MARAUDER_CUSTOM_S3\n",
+            1,
+        )
         result = subprocess.run(
             [
                 "gcc",
@@ -21,11 +26,15 @@ class BatteryDriverMacroTests(unittest.TestCase):
                 "-x",
                 "c++",
                 f"-D{target}",
-                str(ROOT / "esp32_marauder" / "configs.h"),
+                "-I",
+                str(ROOT / "esp32_marauder"),
+                "-",
             ],
             check=True,
             capture_output=True,
             text=True,
+            input=configs,
+            cwd=ROOT / "esp32_marauder",
         )
         return {
             line.split(maxsplit=2)[1]

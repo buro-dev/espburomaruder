@@ -1,4 +1,3 @@
-
 // User_Setup_custom_s3.h
 // ESP32-S3 Custom Marauder - 1.8" ST7735 TFT (128x160 SPI)
 // Copy this file and User_Setup_Select.h into your Arduino/libraries/TFT_eSPI/ folder.
