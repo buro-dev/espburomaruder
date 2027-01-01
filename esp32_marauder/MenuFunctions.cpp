@@ -3330,142 +3330,250 @@ void MenuFunctions::buildGeofenceActionMenu(uint8_t slot) {
     wifi_scan_obj.current_mini_kb_ssid = "";
 
     #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
-      // Clean, flicker-free BURO Mini Keyboard for 128x160 ST7735 + Analog Joystick
+      // Paged Full-Grid BURO Keyboard (128x160 ST7735 + Analog Joystick)
+      // Pages: 0=abc, 1=ABC, 2=123, 3=SYM — all 28 keys visible per page
+      static const char* kKbTabs[4] = { "abc", "ABC", "123", "SYM" };
+      static const char* kKbPages[4] = {
+        "abcdefghijklmnopqrstuvwxyz .", // 28: lowercase + space + dot
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ-_", // 28: uppercase + dash + underscore
+        "0123456789!@#$%^&*()-_=+.:/?", // 28: digits + common symbols
+        ",;'\"\\[]{}<>~`| !#$%&*+=@?._-" // 28: remaining ASCII symbols + space
+      };
+      static const char* kActLabels[4] = { "MODE", "DEL", "ESC", "OK" };
+      static const int16_t kActX[4] = { 2, 34, 62, 90 };
+      static const int16_t kActW[4] = { 30, 26, 26, 36 };
+      static const uint8_t kColToAct[7] = { 0, 0, 1, 2, 2, 3, 3 };
+      static const uint8_t kActToCol[4] = { 0, 2, 4, 6 };
+
       const BuroTheme& th = buro_hw.theme();
-      const uint16_t alpha_len = wifi_scan_obj.alfa.length();
-      if (this->mini_kb_index >= alpha_len) this->mini_kb_index = 0;
+      TFT_eSPI& tft = display_obj.tft;
+      const uint16_t max_len = do_pass ? 63 : 32;
+
+      uint8_t page = 0; // 0:abc 1:ABC 2:123 3:SYM
+      int8_t cur_row = 0; // 0..3 = char grid, 4 = action bar
+      int8_t cur_col = 0; // 0..6 on grid, 0..3 on action bar
+      int8_t prev_row = 0;
+      int8_t prev_col = 0;
+      uint32_t last_rep_ms = 0;
 
       // Wait for release of button that opened the keyboard
       while (c_btn.isPressedNow()) delay(10);
       c_btn.justPressed();
 
-      uint32_t last_rep_ms = 0;
-      bool redraw = true;
-      TFT_eSPI& tft = display_obj.tft;
+      auto drawHeaderAndInput = [&]() {
+        tft.fillRect(0, 0, SCREEN_WIDTH, 15, th.panel);
+        tft.drawFastHLine(0, 15, SCREEN_WIDTH, th.secondary);
+        tft.setFreeFont(NULL);
+        tft.setTextSize(1);
+        tft.setTextColor(th.accent, th.panel);
+        tft.drawString(do_pass ? "WIFI PASS" : "ADD SSID", 4, 4, 1);
 
-      // Static frame
+        char lbuf[10];
+        snprintf(lbuf, sizeof(lbuf), "%u/%u", (unsigned)wifi_scan_obj.current_mini_kb_ssid.length(), (unsigned)max_len);
+        tft.setTextColor(th.muted, th.panel);
+        tft.drawRightString(lbuf, SCREEN_WIDTH - 4, 4, 1);
+
+        tft.fillRect(5, 20, SCREEN_WIDTH - 10, 16, th.bg);
+        String vis = wifi_scan_obj.current_mini_kb_ssid;
+        if (vis.length() > 18) vis = vis.substring(vis.length() - 18);
+        tft.setTextColor(TFT_WHITE, th.bg);
+        tft.drawString(vis + "_", 7, 24, 1);
+      };
+
+      auto drawTabs = [&]() {
+        tft.setFreeFont(NULL);
+        tft.setTextSize(1);
+        for (uint8_t t = 0; t < 4; ++t) {
+          int16_t tx = 1 + t * 32;
+          bool active = (t == page);
+          uint16_t bg = active ? th.accent : th.panel;
+          uint16_t fg = active ? th.bg : th.muted;
+          tft.fillRoundRect(tx, 41, 30, 14, 2, bg);
+          tft.setTextColor(fg, bg);
+          tft.drawCentreString(kKbTabs[t], tx + 15, 44, 1);
+        }
+      };
+
+      auto drawKey = [&](int8_t r, int8_t c, bool sel) {
+        if (r < 4) {
+          int16_t kx = 2 + c * 18;
+          int16_t ky = 59 + r * 17;
+          char ch = kKbPages[page][r * 7 + c];
+          char s[2] = { ch, '\0' };
+          uint16_t bg = sel ? th.accent : th.panel;
+          uint16_t fg = sel ? th.bg : TFT_WHITE;
+          tft.fillRoundRect(kx, ky, 17, 16, 2, bg);
+          if (sel) tft.drawRoundRect(kx, ky, 17, 16, 2, TFT_WHITE);
+          tft.setFreeFont(NULL);
+          tft.setTextSize(1);
+          tft.setTextColor(fg, bg);
+          if (ch == ' ') {
+            // Subtle underscore marker for space key
+            tft.drawFastHLine(kx + 4, ky + 11, 9, fg);
+          } else {
+            tft.drawCentreString(s, kx + 8, ky + 4, 1);
+          }
+        } else {
+          int16_t bx = kActX[c];
+          int16_t bw = kActW[c];
+          uint16_t base_bg = (c == 3) ? th.ok : (c == 2 ? th.alert : th.panel);
+          uint16_t bg = sel ? th.accent : base_bg;
+          uint16_t fg = (sel || c == 3) ? th.bg : TFT_WHITE;
+          tft.fillRoundRect(bx, 129, bw, 16, 3, bg);
+          tft.drawRoundRect(bx, 129, bw, 16, 3, sel ? TFT_WHITE : base_bg);
+          tft.setFreeFont(NULL);
+          tft.setTextSize(1);
+          tft.setTextColor(fg, bg);
+          tft.drawCentreString(kActLabels[c], bx + bw / 2, 133, 1);
+        }
+      };
+
+      auto drawGridFull = [&]() {
+        tft.fillRect(0, 58, SCREEN_WIDTH, 88, th.bg);
+        for (int8_t r = 0; r < 4; ++r) {
+          for (int8_t c = 0; c < 7; ++c) {
+            drawKey(r, c, (cur_row == r && cur_col == c));
+          }
+        }
+        for (int8_t a = 0; a < 4; ++a) {
+          drawKey(4, a, (cur_row == 4 && cur_col == a));
+        }
+      };
+
+      auto finishAndReturn = [&](bool cancelled) -> String {
+        String result = cancelled ? String("") : wifi_scan_obj.current_mini_kb_ssid;
+        if (cancelled) {
+          wifi_scan_obj.current_mini_kb_ssid = "";
+          buro_hw.beep(900, 70);
+        } else {
+          buro_hw.doubleChirp();
+          if (!do_pass && result != "") {
+            ssid s = {result, random(1, 12), {random(256), random(256), random(256), random(256), random(256), random(256)}, false};
+            ssids->unshift(s);
+            wifi_scan_obj.current_mini_kb_ssid = "";
+          }
+        }
+        tft.fillScreen(th.bg);
+        if (targetMenu && targetMenu->parentMenu) {
+          this->changeMenu(targetMenu->parentMenu, true);
+        }
+        return result;
+      };
+
+      // Initial full static draw
       tft.fillScreen(th.bg);
-      tft.fillRect(0, 0, SCREEN_WIDTH, 16, th.panel);
-      tft.drawFastHLine(0, 16, SCREEN_WIDTH, th.secondary);
+      tft.drawRoundRect(3, 18, SCREEN_WIDTH - 6, 20, 3, th.secondary);
+      drawHeaderAndInput();
+      drawTabs();
+      drawGridFull();
+      tft.drawFastHLine(0, 148, SCREEN_WIDTH, th.panel);
       tft.setFreeFont(NULL);
       tft.setTextSize(1);
-      tft.setTextColor(th.accent, th.panel);
-      tft.drawCentreString(do_pass ? "WIFI PASSWORD" : "ADD SSID", SCREEN_WIDTH / 2, 4, 1);
-
-      // Input box frame
-      tft.drawRoundRect(4, 24, SCREEN_WIDTH - 8, 22, 3, th.secondary);
-
-      // Help hints
+      tft.setTextColor(th.secondary, th.bg);
+      tft.drawString("JOY:MOVE", 4, 150, 1);
       tft.setTextColor(th.muted, th.bg);
-      tft.drawCentreString("L/R:Char  D/O:Add", SCREEN_WIDTH / 2, 102, 1);
-      tft.drawCentreString("U:Del", SCREEN_WIDTH / 2, 114, 1);
-      tft.setTextColor(th.ok, th.bg);
-      tft.drawCentreString("HOLD O: ENTER / OK", SCREEN_WIDTH / 2, 128, 1);
-      tft.setTextColor(th.alert, th.bg);
-      tft.drawCentreString("(Empty + Hold: Cancel)", SCREEN_WIDTH / 2, 142, 1);
+      tft.drawRightString("O:SET HOLD:OK", SCREEN_WIDTH - 4, 150, 1);
 
       while (true) {
         uint32_t now_ms = millis();
+        bool moved = false;
 
-        // L/R character select (with hold auto-repeat)
         bool l_now = l_btn.isPressedNow();
         bool r_now = r_btn.isPressedNow();
-        if (l_btn.justPressed() || (l_now && now_ms - last_rep_ms >= 180)) {
-          this->mini_kb_index = (this->mini_kb_index > 0) ? (this->mini_kb_index - 1) : (alpha_len - 1);
+        bool u_now = u_btn.isPressedNow();
+        bool d_now = d_btn.isPressedNow();
+
+        prev_row = cur_row;
+        prev_col = cur_col;
+
+        if (l_btn.justPressed() || (l_now && now_ms - last_rep_ms >= 160)) {
+          uint8_t cols = (cur_row == 4) ? 4 : 7;
+          cur_col = (cur_col > 0) ? (cur_col - 1) : (cols - 1);
           last_rep_ms = now_ms;
-          buro_hw.tickScroll();
-          redraw = true;
-        }
-        if (r_btn.justPressed() || (r_now && now_ms - last_rep_ms >= 180)) {
-          this->mini_kb_index = (this->mini_kb_index + 1) % alpha_len;
+          moved = true;
+        } else if (r_btn.justPressed() || (r_now && now_ms - last_rep_ms >= 160)) {
+          uint8_t cols = (cur_row == 4) ? 4 : 7;
+          cur_col = (cur_col + 1) % cols;
           last_rep_ms = now_ms;
+          moved = true;
+        } else if (u_btn.justPressed() || (u_now && now_ms - last_rep_ms >= 160)) {
+          if (cur_row == 0) {
+            cur_row = 4;
+            cur_col = kColToAct[cur_col];
+          } else if (cur_row == 4) {
+            cur_row = 3;
+            cur_col = kActToCol[cur_col];
+          } else {
+            cur_row--;
+          }
+          last_rep_ms = now_ms;
+          moved = true;
+        } else if (d_btn.justPressed() || (d_now && now_ms - last_rep_ms >= 160)) {
+          if (cur_row == 3) {
+            cur_row = 4;
+            cur_col = kColToAct[cur_col];
+          } else if (cur_row == 4) {
+            cur_row = 0;
+            cur_col = kActToCol[cur_col];
+          } else {
+            cur_row++;
+          }
+          last_rep_ms = now_ms;
+          moved = true;
+        }
+
+        if (moved) {
           buro_hw.tickScroll();
-          redraw = true;
+          drawKey(prev_row, prev_col, false);
+          drawKey(cur_row, cur_col, true);
         }
 
-        // D: append character
-        if (d_btn.justPressed()) {
-          const uint16_t max_len = do_pass ? 63 : 32;
-          if (wifi_scan_obj.current_mini_kb_ssid.length() < max_len) {
-            wifi_scan_obj.current_mini_kb_ssid.concat(wifi_scan_obj.alfa.charAt(this->mini_kb_index));
-            buro_hw.tickSelect();
-            redraw = true;
-          }
-        }
-
-        // U: backspace
-        if (u_btn.justPressed()) {
-          if (wifi_scan_obj.current_mini_kb_ssid.length() > 0) {
-            wifi_scan_obj.current_mini_kb_ssid.remove(wifi_scan_obj.current_mini_kb_ssid.length() - 1);
-            buro_hw.tickScroll();
-            redraw = true;
-          }
-        }
-
-        // C: short press = add char, hold 800ms = submit/return
+        // Center button: short press triggers selected key; hold 800ms quick-submits
         if (c_btn.justPressed()) {
           uint32_t press_start = millis();
-          bool submit = false;
+          bool quick_submit = false;
           while (c_btn.isPressedNow()) {
             if (millis() - press_start >= 800) {
-              submit = true;
+              quick_submit = true;
               break;
             }
             delay(5);
           }
-          if (submit) {
+          if (quick_submit) {
             while (c_btn.isPressedNow()) delay(5);
-            buro_hw.doubleChirp();
-            String result = wifi_scan_obj.current_mini_kb_ssid;
-            if (!do_pass && result != "") {
-              ssid s = {result, random(1, 12), {random(256), random(256), random(256), random(256), random(256), random(256)}, false};
-              ssids->unshift(s);
-              wifi_scan_obj.current_mini_kb_ssid = "";
-            }
-            tft.fillScreen(th.bg);
-            if (targetMenu && targetMenu->parentMenu) {
-              this->changeMenu(targetMenu->parentMenu, true);
-            }
-            return result;
-          } else {
-            const uint16_t max_len = do_pass ? 63 : 32;
+            return finishAndReturn(false);
+          }
+
+          if (cur_row < 4) {
             if (wifi_scan_obj.current_mini_kb_ssid.length() < max_len) {
-              wifi_scan_obj.current_mini_kb_ssid.concat(wifi_scan_obj.alfa.charAt(this->mini_kb_index));
+              wifi_scan_obj.current_mini_kb_ssid.concat(kKbPages[page][cur_row * 7 + cur_col]);
               buro_hw.tickSelect();
-              redraw = true;
+              drawHeaderAndInput();
+            } else {
+              buro_hw.beep(600, 50);
+            }
+          } else {
+            if (cur_col == 0) {
+              // MODE: cycle abc -> ABC -> 123 -> SYM
+              page = (page + 1) % 4;
+              buro_hw.tickSelect();
+              drawTabs();
+              drawGridFull();
+            } else if (cur_col == 1) {
+              // DEL
+              if (wifi_scan_obj.current_mini_kb_ssid.length() > 0) {
+                wifi_scan_obj.current_mini_kb_ssid.remove(wifi_scan_obj.current_mini_kb_ssid.length() - 1);
+                buro_hw.tickScroll();
+                drawHeaderAndInput();
+              }
+            } else if (cur_col == 2) {
+              // ESC (cancel)
+              return finishAndReturn(true);
+            } else if (cur_col == 3) {
+              // OK (submit)
+              return finishAndReturn(false);
             }
           }
-        }
-
-        if (redraw) {
-          // Draw input text (last 18 chars)
-          tft.fillRect(6, 26, SCREEN_WIDTH - 12, 18, th.bg);
-          String vis = wifi_scan_obj.current_mini_kb_ssid;
-          if (vis.length() > 18) vis = vis.substring(vis.length() - 18);
-          tft.setTextSize(1);
-          tft.setTextColor(TFT_WHITE, th.bg);
-          tft.drawString(vis + "_", 9, 31, 1);
-
-          // Draw prev / current / next character selector
-          uint16_t prev_i = (this->mini_kb_index > 0) ? (this->mini_kb_index - 1) : (alpha_len - 1);
-          uint16_t next_i = (this->mini_kb_index + 1) % alpha_len;
-          char c_prev[2] = { wifi_scan_obj.alfa.charAt(prev_i), '\0' };
-          char c_cur[2]  = { wifi_scan_obj.alfa.charAt(this->mini_kb_index), '\0' };
-          char c_next[2] = { wifi_scan_obj.alfa.charAt(next_i), '\0' };
-
-          tft.fillRect(10, 56, 108, 36, th.bg);
-          tft.setTextSize(2);
-          tft.setTextColor(th.muted, th.bg);
-          tft.drawCentreString(c_prev, 26, 66, 1);
-          tft.drawCentreString(c_next, 102, 66, 1);
-
-          tft.fillRoundRect(46, 56, 36, 34, 5, th.panel);
-          tft.drawRoundRect(46, 56, 36, 34, 5, th.accent);
-          tft.setTextSize(3);
-          tft.setTextColor(th.accent, th.panel);
-          tft.drawCentreString(c_cur, 64, 62, 1);
-
-          redraw = false;
         }
         delay(10);
       }
