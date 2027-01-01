@@ -29,6 +29,7 @@
 
 ## İçindekiler
 - [Web Flasher](#web-flasher)
+- [Python Build & Flash Manager](#python-build--flash-manager)
 - [Özellikler](#özellikler)
 - [Tema: Cyber-Tactical](#tema-cyber-tactical)
 - [BURO Full S3 Pin Şeması](#buro-full-s3-pin-şeması)
@@ -45,6 +46,29 @@
 Tarayıcıdan (Chrome / Edge) tek tıkla yüklemek için:
 - **Canlı Site (GitHub Pages):** https://buro-dev.github.io/espburomaruder/
 - **Yerel Kullanım:** `web_flasher/start_flasher.bat` dosyasına çift tıkla → `http://localhost:8000` açılır.
+
+---
+
+## Python Build & Flash Manager
+
+Ekstra Python paketi gerektirmeden (`stdlib`), **`arduino-cli` + ESP32 Core `3.3.12` + `platform.txt` `-Wl,-zmuldefs` yaması + tüm kütüphaneleri** otomatik kurup, seçtiğin kartı **derleyip** ve **seri porttan yükleyen** yönetici araç:
+
+- **Windows (Çift Tık):** Kök klasördeki **`buro_manager.bat`** dosyasını çalıştır.
+- **Komut Satırı (Etkileşimli Türkçe Menü):**
+  ```bash
+  python tools/buro_manager.py
+  ```
+- **Doğrudan Komutlar (CLI):**
+  ```bash
+  python tools/buro_manager.py --status                       # Ortam, yama ve TFT_eSPI senkron kontrolü
+  python tools/buro_manager.py --setup                        # arduino-cli + ESP32 3.3.12 + kütüphaneler + yama
+  python tools/buro_manager.py --build --target buro_full     # Derle -> out/buro_full/*.bin
+  python tools/buro_manager.py --flash --target buro_full     # Bağlı porta yükle (otomatik port algılama)
+  python tools/buro_manager.py --all --target buro_full       # Tek komutla: Kur -> Derle -> Flashla
+  python tools/buro_manager.py --monitor --port COM5          # 115200 baud Serial Monitor
+  python tools/buro_manager.py --list-ports                   # 13 desteklenen kart profilini listele
+  ```
+- Derleme sırasında `configs.h` ve `User_Setup_Select.h` otomatik ayarlanır ve işlem bitince (hata olsa bile) **`try/finally` ile eski haline döndürülür**.
 
 ---
 
