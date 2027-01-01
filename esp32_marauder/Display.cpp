@@ -1,8 +1,9 @@
 #include "Display.h"
 #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
   #include "BuroHardware.h"
+#else
+  #include "BootSplashBitmap.h"
 #endif
-#include "BootSplashBitmap.h"
 #include "DisplayLine.h"
 #include "lang_var.h"
 #if defined(HAS_TOUCH) && defined(HAS_ILI9341) && !defined(HAS_CYD_TOUCH) && !defined(HAS_CAP_TOUCH)
@@ -13,6 +14,7 @@
 
 extern void backlightOn();
 
+#ifndef MARAUDER_CUSTOM_S3_OVERRIDE
 namespace {
 
 uint8_t readLogoAlpha(uint16_t x, uint16_t y) {
@@ -55,6 +57,7 @@ bool cleanLogoPixel(int16_t x, int16_t y, int16_t width, int16_t height,
 }
 
 }  // namespace
+#endif
 
 Display::Display()
 #ifdef HAS_CYD_TOUCH
@@ -407,115 +410,162 @@ void Display::drawBootSplash() {
     tft.setTextWrap(false);
     tft.setFreeFont(NULL);
 
-    // Cut-corner tactical frame helper
-    auto drawTacticalFrame = [&](uint16_t col) {
-      const int16_t c = 10;
-      const int16_t x0 = 4, y0 = 4, x1 = width - 5, y1 = height - 5;
-      tft.drawFastHLine(x0 + c, y0, (x1 - x0) - 2 * c, col);
-      tft.drawFastHLine(x0 + c, y1, (x1 - x0) - 2 * c, col);
-      tft.drawFastVLine(x0, y0 + c, (y1 - y0) - 2 * c, col);
-      tft.drawFastVLine(x1, y0 + c, (y1 - y0) - 2 * c, col);
-      tft.drawLine(x0, y0 + c, x0 + c, y0, col);
-      tft.drawLine(x1 - c, y0, x1, y0 + c, col);
-      tft.drawLine(x0, y1 - c, x0 + c, y1, col);
-      tft.drawLine(x1 - c, y1, x1, y1 - c, col);
+    // Double chamfered tactical bezel + subtle corner brackets
+    auto drawTacticalFrame = [&](uint16_t outer_col, uint16_t inner_col) {
+      const int16_t c = 9;
+      const int16_t x0 = 3, y0 = 3, x1 = width - 4, y1 = height - 4;
+      tft.drawFastHLine(x0 + c, y0, (x1 - x0) - 2 * c, outer_col);
+      tft.drawFastHLine(x0 + c, y1, (x1 - x0) - 2 * c, outer_col);
+      tft.drawFastVLine(x0, y0 + c, (y1 - y0) - 2 * c, outer_col);
+      tft.drawFastVLine(x1, y0 + c, (y1 - y0) - 2 * c, outer_col);
+      tft.drawLine(x0, y0 + c, x0 + c, y0, outer_col);
+      tft.drawLine(x1 - c, y0, x1, y0 + c, outer_col);
+      tft.drawLine(x0, y1 - c, x0 + c, y1, outer_col);
+      tft.drawLine(x1 - c, y1, x1, y1 - c, outer_col);
+      // Inner matte corner ticks
+      tft.drawFastHLine(7, 7, 10, inner_col);
+      tft.drawFastVLine(7, 7, 10, inner_col);
+      tft.drawFastHLine(width - 18, 7, 10, inner_col);
+      tft.drawFastVLine(width - 8, 7, 10, inner_col);
+      tft.drawFastHLine(7, height - 8, 10, inner_col);
+      tft.drawFastVLine(7, height - 18, 10, inner_col);
+      tft.drawFastHLine(width - 18, height - 8, 10, inner_col);
+      tft.drawFastVLine(width - 8, height - 18, 10, inner_col);
     };
 
-    drawTacticalFrame(th.secondary);
+    drawTacticalFrame(th.panel, th.secondary);
+    tft.setTextSize(1);
+    tft.setTextColor(th.muted, th.bg);
+    tft.drawCentreString("ESP32-S3 | FW1.22", width / 2, 10, 1);
 
     if (splash == 1) {
       // --- Splash 1: Cyber Shark ---
-      // Shark fin & streamlined body (vector polygon)
-      tft.fillTriangle(44, 58, 66, 20, 76, 58, th.secondary);
-      tft.fillTriangle(20, 66, 68, 48, 108, 66, th.panel);
-      tft.fillTriangle(20, 66, 68, 84, 108, 66, th.panel);
-      tft.drawLine(20, 66, 68, 48, th.secondary);
-      tft.drawLine(68, 48, 108, 66, th.secondary);
-      tft.drawLine(20, 66, 68, 84, th.secondary);
-      tft.drawLine(68, 84, 108, 66, th.secondary);
-      // Tail fin
-      tft.fillTriangle(12, 54, 24, 66, 12, 78, th.accent);
-      // Cyber eye & gills
-      tft.fillCircle(88, 62, 2, th.accent);
-      tft.drawFastVLine(66, 61, 10, th.secondary);
-      tft.drawFastVLine(70, 61, 10, th.secondary);
-      tft.drawFastVLine(74, 61, 10, th.secondary);
-      // Wave lines
-      for (int16_t wx = 14; wx < width - 14; wx += 14) {
-        tft.drawLine(wx, 92, wx + 7, 89, th.secondary);
-        tft.drawLine(wx + 7, 89, wx + 14, 92, th.secondary);
-      }
-
-      tft.setTextSize(2);
-      tft.setTextColor(th.accent, th.bg);
-      tft.drawCentreString("BURO", width / 2, 100, 1);
-      tft.setTextSize(1);
-      tft.setTextColor(th.ok, th.bg);
-      tft.drawCentreString("MODDED BY BURAK", width / 2, 120, 1);
-    } else if (splash == 2) {
-      // --- Splash 2: BURO Skull ---
       const int16_t cx = width / 2;
-      // Cranium
-      tft.fillCircle(cx, 50, 26, TFT_WHITE);
-      tft.fillRect(cx - 26, 50, 52, 16, TFT_WHITE);
-      // Jaw
-      tft.fillRoundRect(cx - 16, 64, 32, 18, 4, TFT_WHITE);
-      // Cutout eye sockets
-      tft.fillCircle(cx - 10, 52, 7, th.bg);
-      tft.fillCircle(cx + 10, 52, 7, th.bg);
-      // Glowing cyber pupils
-      tft.fillCircle(cx - 10, 52, 2, th.accent);
-      tft.fillCircle(cx + 10, 52, 2, th.accent);
-      // Nose triangle
-      tft.fillTriangle(cx, 60, cx - 4, 67, cx + 4, 67, th.bg);
-      // Teeth dividers
-      for (int16_t tx = cx - 9; tx <= cx + 9; tx += 6) {
-        tft.drawFastVLine(tx, 72, 10, th.bg);
+      // Subtle sonar rings
+      tft.drawCircle(cx, 50, 29, th.panel);
+      tft.drawCircle(cx, 50, 20, th.panel);
+      // Streamlined hull & layered shading
+      tft.fillTriangle(26, 52, 66, 36, 108, 52, th.panel);
+      tft.fillTriangle(26, 52, 66, 66, 108, 52, th.panel);
+      // Dorsal fin + beveled edge
+      tft.fillTriangle(46, 44, 66, 20, 72, 42, th.secondary);
+      tft.drawLine(66, 20, 72, 42, TFT_WHITE);
+      // Caudal (split tail) fin & lower pectoral fin
+      tft.fillTriangle(14, 41, 28, 52, 20, 52, th.accent);
+      tft.fillTriangle(15, 63, 28, 52, 21, 52, th.secondary);
+      tft.fillTriangle(58, 60, 48, 72, 66, 61, th.secondary);
+      // Outer hull wireframe + belly highlight
+      tft.drawLine(26, 52, 66, 36, th.secondary);
+      tft.drawLine(66, 36, 108, 52, th.secondary);
+      tft.drawLine(26, 52, 66, 66, th.secondary);
+      tft.drawLine(66, 66, 108, 52, th.secondary);
+      // Jaw notch + tactical visor eye + 4 angled gill slits
+      tft.fillTriangle(91, 55, 104, 52, 95, 59, th.bg);
+      tft.drawLine(82, 47, 94, 49, th.accent);
+      tft.fillCircle(88, 48, 2, th.accent);
+      for (int16_t gx = 64; gx <= 73; gx += 3) {
+        tft.drawLine(gx, 47, gx - 2, 57, th.secondary);
       }
-      // Accent ring behind cranium
-      tft.drawCircle(cx, 50, 30, th.secondary);
 
       tft.setTextSize(2);
-      tft.setTextColor(th.accent, th.bg);
-      tft.drawCentreString("BURO", cx, 94, 1);
-      tft.setTextSize(1);
-      tft.setTextColor(th.ok, th.bg);
-      tft.drawCentreString("MODDED BY BURAK", cx, 114, 1);
-    } else {
-      // --- Splash 0: BURO Cyber-Tactical (default) ---
-      tft.setTextSize(3);
       tft.setTextColor(th.panel, th.bg);
-      tft.drawCentreString("BURO", width / 2 + 2, 34 + 2, 1);
+      tft.drawCentreString("BURO", cx + 1, 86, 1);
       tft.setTextColor(th.accent, th.bg);
-      tft.drawCentreString("BURO", width / 2, 34, 1);
-
-      // Thin cyan divider
-      tft.drawFastHLine(16, 64, width - 32, th.secondary);
-
-      // Subtitle (fits 128px with zero overflow)
+      tft.drawCentreString("BURO", cx, 85, 1);
+      tft.drawFastHLine(24, 105, width - 48, th.panel);
       tft.setTextSize(1);
       tft.setTextColor(th.secondary, th.bg);
-      tft.drawCentreString("MARAUDER S3", width / 2, 74, 1);
-
+      tft.drawCentreString("MARAUDER S3", cx, 110, 1);
       tft.setTextColor(th.ok, th.bg);
-      tft.drawCentreString("MODDED BY BURAK", width / 2, 92, 1);
+      tft.drawCentreString("MODDED BY BURAK", cx, 122, 1);
+    } else if (splash == 2) {
+      // --- Splash 2: Spec-Ops Skull ---
+      const int16_t cx = width / 2;
+      // Crossed tactical telemetry vectors behind cranium
+      tft.drawLine(24, 24, width - 24, 76, th.panel);
+      tft.drawLine(width - 24, 24, 24, 76, th.panel);
+      tft.drawCircle(cx, 48, 28, th.panel);
+      // Sculpted cranium & cheekbone contours
+      tft.fillCircle(cx, 44, 21, 0xDF1B); // Matte bone silver
+      tft.fillRoundRect(cx - 21, 44, 42, 15, 5, 0xDF1B);
+      // Cheekbone undercuts
+      tft.fillTriangle(cx - 22, 56, cx - 13, 56, cx - 22, 62, th.bg);
+      tft.fillTriangle(cx + 22, 56, cx + 13, 56, cx + 22, 62, th.bg);
+      // Jaw block
+      tft.fillRoundRect(cx - 13, 57, 26, 15, 3, 0xDF1B);
+      // Brow ridge shadow
+      tft.drawFastHLine(cx - 16, 40, 32, th.panel);
+      // Deep angular eye sockets + targeting reticles
+      tft.fillRoundRect(cx - 15, 42, 11, 10, 3, th.bg);
+      tft.fillRoundRect(cx + 4, 42, 11, 10, 3, th.bg);
+      tft.fillCircle(cx - 10, 47, 2, th.accent);
+      tft.fillCircle(cx + 10, 47, 2, th.accent);
+      tft.drawPixel(cx - 10, 47, TFT_WHITE);
+      tft.drawPixel(cx + 10, 47, TFT_WHITE);
+      // Nasal cavity
+      tft.fillTriangle(cx, 51, cx - 3, 58, cx + 3, 58, th.bg);
+      // Crisp teeth grid
+      tft.drawFastHLine(cx - 10, 67, 20, th.bg);
+      for (int16_t tx = cx - 8; tx <= cx + 8; tx += 4) {
+        tft.drawFastVLine(tx, 63, 9, th.bg);
+      }
+
+      tft.setTextSize(2);
+      tft.setTextColor(th.panel, th.bg);
+      tft.drawCentreString("BURO", cx + 1, 86, 1);
+      tft.setTextColor(th.accent, th.bg);
+      tft.drawCentreString("BURO", cx, 85, 1);
+      tft.drawFastHLine(24, 105, width - 48, th.panel);
+      tft.setTextSize(1);
+      tft.setTextColor(th.secondary, th.bg);
+      tft.drawCentreString("MARAUDER S3", cx, 110, 1);
+      tft.setTextColor(th.ok, th.bg);
+      tft.drawCentreString("MODDED BY BURAK", cx, 122, 1);
+    } else {
+      // --- Splash 0: Tactical Radar (default) ---
+      const int16_t cx = width / 2;
+      const int16_t ry = 46;
+      tft.fillCircle(cx, ry, 23, th.panel);
+      tft.drawCircle(cx, ry, 23, th.secondary);
+      tft.drawCircle(cx, ry, 14, buro_hw.theme().muted);
+      tft.drawCircle(cx, ry, 6, th.panel);
+      tft.drawFastHLine(cx - 25, ry, 51, th.bg);
+      tft.drawFastVLine(cx, ry - 25, 51, th.bg);
+      // Sweep beam & contact blips
+      tft.fillTriangle(cx, ry, cx + 15, ry - 16, cx + 21, ry - 6, th.secondary);
+      tft.drawLine(cx, ry, cx + 16, ry - 16, TFT_WHITE);
+      tft.fillCircle(cx, ry, 2, TFT_WHITE);
+      tft.fillCircle(cx - 10, ry - 8, 2, th.accent);
+      tft.fillCircle(cx + 9, ry + 9, 2, th.ok);
+
+      tft.setTextSize(2);
+      tft.setTextColor(th.panel, th.bg);
+      tft.drawCentreString("BURO", cx + 1, 80, 1);
+      tft.setTextColor(th.accent, th.bg);
+      tft.drawCentreString("BURO", cx, 79, 1);
+      tft.drawFastHLine(22, 99, width - 44, th.secondary);
+      tft.setTextSize(1);
+      tft.setTextColor(th.secondary, th.bg);
+      tft.drawCentreString("MARAUDER S3", cx, 106, 1);
+      tft.setTextColor(th.ok, th.bg);
+      tft.drawCentreString("MODDED BY BURAK", cx, 119, 1);
     }
 
-    // Animated thin rounded progress bar (orange -> cyan)
+    // Sleek segmented progress bar (within 128x160 bounds)
     const int16_t bar_x = 16;
     const int16_t bar_y = 136;
     const int16_t bar_w = width - 32;
     const int16_t bar_h = 8;
-    tft.drawRoundRect(bar_x, bar_y, bar_w, bar_h, 3, th.secondary);
-    const int16_t inner_w = bar_w - 4;
-    for (int16_t p = 4; p <= inner_w; p += 4) {
-      uint16_t bc = (p < inner_w / 2) ? th.accent : th.secondary;
-      tft.fillRoundRect(bar_x + 2, bar_y + 2, p, bar_h - 4, 2, bc);
+    tft.drawRoundRect(bar_x, bar_y, bar_w, bar_h, 3, th.panel);
+    const int16_t segs = 12;
+    const int16_t seg_w = (bar_w - 6) / segs;
+    for (int16_t s = 0; s < segs; ++s) {
+      uint16_t bc = (s < segs / 2) ? th.accent : th.secondary;
+      tft.fillRect(bar_x + 3 + (s * seg_w), bar_y + 2, seg_w - 2, bar_h - 4, bc);
       delay(22);
     }
-    tft.fillRoundRect(bar_x + 2, bar_y + 2, inner_w, bar_h - 4, 2, th.secondary);
     buro_hw.doubleChirp();
-    delay(180);
+    delay(150);
     return;
   #endif
   #ifdef MARAUDER_POOM
@@ -529,49 +579,51 @@ void Display::drawBootSplash() {
     tft.display(true);
     return;
   #endif
-  #if defined(MARAUDER_CYD_3_5_INCH) || defined(MARAUDER_PANCAKE)
-    constexpr bool half_scale_logo = true;
-  #else
-    constexpr bool half_scale_logo = false;
-  #endif
-  const marauder::BootSplashLayout layout =
-      marauder::bootSplashLayout(width, height, half_scale_logo);
+  #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
+    #if defined(MARAUDER_CYD_3_5_INCH) || defined(MARAUDER_PANCAKE)
+      constexpr bool half_scale_logo = true;
+    #else
+      constexpr bool half_scale_logo = false;
+    #endif
+    const marauder::BootSplashLayout layout =
+        marauder::bootSplashLayout(width, height, half_scale_logo);
 
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextWrap(false);
-  tft.setFreeFont(NULL);
-  tft.setTextSize(layout.text_size);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawCentreString("ESP32 Marauder", width / 2, layout.title_y, 1);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextWrap(false);
+    tft.setFreeFont(NULL);
+    tft.setTextSize(layout.text_size);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawCentreString("ESP32 Marauder", width / 2, layout.title_y, 1);
 
-  const uint32_t source_x_step = layout.logo_width > 1
-      ? (static_cast<uint32_t>(JCMK_LOGO_WIDTH - 1) << 8) /
-            (layout.logo_width - 1)
-      : 0;
-  const uint32_t source_y_step = layout.logo_height > 1
-      ? (static_cast<uint32_t>(JCMK_LOGO_HEIGHT - 1) << 8) /
-            (layout.logo_height - 1)
-      : 0;
-  for (int16_t y = 0; y < layout.logo_height; ++y) {
-    int16_t run_start = -1;
-    for (int16_t x = 0; x <= layout.logo_width; ++x) {
-      const bool white = x < layout.logo_width &&
-          cleanLogoPixel(x, y, layout.logo_width, layout.logo_height,
-                         source_x_step, source_y_step);
-      if (white && run_start < 0) run_start = x;
-      if (!white && run_start >= 0) {
-        tft.drawFastHLine(layout.logo_x + run_start, layout.logo_y + y,
-                          x - run_start, TFT_WHITE);
-        run_start = -1;
+    const uint32_t source_x_step = layout.logo_width > 1
+        ? (static_cast<uint32_t>(JCMK_LOGO_WIDTH - 1) << 8) /
+              (layout.logo_width - 1)
+        : 0;
+    const uint32_t source_y_step = layout.logo_height > 1
+        ? (static_cast<uint32_t>(JCMK_LOGO_HEIGHT - 1) << 8) /
+              (layout.logo_height - 1)
+        : 0;
+    for (int16_t y = 0; y < layout.logo_height; ++y) {
+      int16_t run_start = -1;
+      for (int16_t x = 0; x <= layout.logo_width; ++x) {
+        const bool white = x < layout.logo_width &&
+            cleanLogoPixel(x, y, layout.logo_width, layout.logo_height,
+                           source_x_step, source_y_step);
+        if (white && run_start < 0) run_start = x;
+        if (!white && run_start >= 0) {
+          tft.drawFastHLine(layout.logo_x + run_start, layout.logo_y + y,
+                            x - run_start, TFT_WHITE);
+          run_start = -1;
+        }
       }
     }
-  }
 
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawCentreString(version_number, width / 2, layout.version_y, 1);
-  tft.setTextColor(TFT_GREEN, TFT_BLACK);
-  tft.drawCentreString("Initializing...", width / 2, layout.status_y, 1);
-  tft.setTextSize(1);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawCentreString(version_number, width / 2, layout.version_y, 1);
+    tft.setTextColor(TFT_GREEN, TFT_BLACK);
+    tft.drawCentreString("Initializing...", width / 2, layout.status_y, 1);
+    tft.setTextSize(1);
+  #endif
 }
 
 void Display::tftDrawGraphObjects(byte x_scale)
@@ -673,6 +725,11 @@ void Display::tftDrawYScaleButtons(byte y_scale)
 }
 
 void Display::tftDrawChannelScaleButtons(int set_channel, bool lnd_an) {
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    (void)set_channel;
+    (void)lnd_an;
+    return;
+  #endif
   #ifdef MARAUDER_POOM
     return;
   #endif
@@ -736,6 +793,11 @@ void Display::tftDrawChannelScaleButtons(int set_channel, bool lnd_an) {
 }
 
 void Display::tftDrawChanHopButton(bool lnd_an, bool en) {
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    (void)lnd_an;
+    (void)en;
+    return;
+  #endif
   #ifdef MARAUDER_POOM
     return;
   #endif
@@ -800,6 +862,10 @@ void Display::tftDrawChanHopButton(bool lnd_an, bool en) {
 }
 
 void Display::tftDrawExitScaleButtons(bool lnd_an) {
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    (void)lnd_an;
+    return;
+  #endif
   #ifdef MARAUDER_POOM
     return;
   #endif
@@ -843,6 +909,36 @@ void Display::tftDrawExitScaleButtons(bool lnd_an) {
 
 void Display::twoPartDisplay(String center_text)
 {
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const BuroTheme& th = buro_hw.theme();
+    tft.setFreeFont(NULL);
+    tft.setTextSize(1);
+    tft.setTextWrap(false);
+    tft.fillRect(0, STATUS_BAR_WIDTH, SCREEN_WIDTH, SCREEN_HEIGHT - STATUS_BAR_WIDTH - 12, th.bg);
+    tft.drawRoundRect(4, 40, SCREEN_WIDTH - 8, 70, 4, th.accent);
+    tft.fillRect(6, 42, SCREEN_WIDTH - 12, 66, th.panel);
+    tft.setTextColor(TFT_WHITE, th.panel);
+    int pos = 0;
+    int16_t row_y = 48;
+    const int max_cols = 19;
+    while (pos < (int)center_text.length() && row_y <= 96) {
+      int nl = center_text.indexOf('\n', pos);
+      int end_pos = (nl >= 0) ? min(nl, pos + max_cols) : min((int)center_text.length(), pos + max_cols);
+      tft.setCursor(8, row_y);
+      tft.print(center_text.substring(pos, end_pos));
+      pos = (nl >= 0 && end_pos == nl) ? (nl + 1) : end_pos;
+      row_y += 10;
+    }
+    tft.fillRect(0, SCREEN_HEIGHT - 12, SCREEN_WIDTH, 12, th.panel);
+    tft.drawFastHLine(0, SCREEN_HEIGHT - 12, SCREEN_WIDTH, th.secondary);
+    tft.setCursor(2, SCREEN_HEIGHT - 10);
+    tft.setTextColor(th.muted, th.panel);
+    tft.print("STATUS");
+    tft.setCursor(SCREEN_WIDTH - 46, SCREEN_HEIGHT - 10);
+    tft.setTextColor(th.secondary, th.panel);
+    tft.print("[C]EXIT");
+    return;
+  #endif
   tft.setTextColor(TFT_BLACK, TFT_YELLOW);
   tft.fillRect(0,16,HEIGHT_1,144, TFT_YELLOW);
   //tft.drawCentreString(center_text,120,82,1);
@@ -981,8 +1077,18 @@ void Display::displayBuffer(bool do_clear)
 
         screen_buffer->add(display_buffer->shift());
 
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          tft.setFreeFont(NULL);
+          tft.setTextSize(1);
+          tft.setTextWrap(false);
+        #endif
+
         for (int i = 0; i < this->screen_buffer->size(); i++) {
-		  #ifdef MARAUDER_POOM
+		  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+			const int16_t row_y = 35 + (i * 12);
+			tft.fillRect(126, row_y, 2, 11, TFT_BLACK);
+			tft.setCursor(xPos, row_y);
+		  #elif defined(MARAUDER_POOM)
 			tft.setCursor(xPos, STATUS_BAR_WIDTH + (i * TEXT_HEIGHT));
 		  #elif defined(MARAUDER_PANCAKE)
 			tft.setCursor(xPos, (i * TEXT_HEIGHT) + TOP_FIXED_AREA_2);
@@ -1016,12 +1122,11 @@ void Display::showCenterText(const char* text, int y, bool small_pp, uint8_t tex
   const uint8_t effective_text_size = resolveDisplayTextSize(small_pp, text_size);
   tft.setTextSize(effective_text_size);
 
-  size_t len = strlen(text);
-
-  if (!small_pp)
-    tft.setCursor((SCREEN_WIDTH - (len * (6 * effective_text_size))) / 2, y);
-  else
-    tft.setCursor((SCREEN_WIDTH - (len * 6)) / 2, y);
+  int len = (int)strlen(text);
+  int char_px = (int)(small_pp ? 6 : (6 * effective_text_size));
+  int x_pos = ((int)SCREEN_WIDTH - (len * char_px)) / 2;
+  if (x_pos < 0) x_pos = 0;
+  tft.setCursor(x_pos, y);
 
   tft.println(text);
 }

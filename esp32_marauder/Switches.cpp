@@ -59,16 +59,23 @@ bool Switches::getPullup() {
 }
 
 bool Switches::isHeld() {
+	if (this->pressed) {
+		this->isheld = (millis() - this->hold_init) >= this->hold_lim;
+	} else {
+		this->isheld = false;
+	}
 	return this->isheld;
 }
 
 bool Switches::getButtonState() {
 	if (this->is_analog) {
-		int val = analogRead(this->pin);
+		int32_t sum = analogRead(this->pin) + analogRead(this->pin) + analogRead(this->pin);
+		int val = (int)(sum / 3);
+		const int hyst = 220;
 		if (this->analog_high)
-			return (val > this->analog_threshold);
+			return this->pressed ? (val > (this->analog_threshold - hyst)) : (val > this->analog_threshold);
 		else
-			return (val < this->analog_threshold);
+			return this->pressed ? (val < (this->analog_threshold + hyst)) : (val < this->analog_threshold);
 	}
 
 	int buttonState = digitalRead(this->pin);
@@ -118,15 +125,18 @@ bool Switches::justPressed() {
 bool Switches::justReleased() {
 	bool btn_state = this->getButtonState();
 	
+	if (btn_state && !this->pressed) {
+		this->hold_init = millis();
+		this->isheld = false;
+		this->pressed = true;
+		return false;
+	}
 	// Button was JUST released
 	if (!btn_state && this->pressed) {
 		this->isheld = false;
-		this->pressed = btn_state;
+		this->pressed = false;
 		return true;
 	}
-	else { // Button is STILL released
-		this->pressed = btn_state;
-		return false;
-	}
-	
+	this->pressed = btn_state;
+	return false;
 }

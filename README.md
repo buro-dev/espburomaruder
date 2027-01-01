@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-v1.22.2--BURO-ff9900?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.23.0--BURO-ff9900?style=flat-square" />
   <img alt="Platform" src="https://img.shields.io/badge/platform-ESP32--S3%20%7C%20M5Stack%20%7C%20CYD-00ffff?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-00e676?style=flat-square" />
   <a href="https://buro-dev.github.io/espburomaruder/"><img alt="Web Flasher" src="https://img.shields.io/badge/Web%20Flasher-Live-ff9900?style=flat-square" /></a>

@@ -155,6 +155,7 @@ inline const char* generateRandomName() {
   const char* charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
   int len = rand() % 10 + 1; // Generate a random length between 1 and 10
   char* randomName = (char*)malloc((len + 1) * sizeof(char)); // Allocate memory for the random name
+  if (!randomName) return "";
   for (int i = 0; i < len; ++i) {
     randomName[i] = charset[rand() % strlen(charset)]; // Select random characters from the charset
   }
@@ -241,11 +242,14 @@ inline uint16_t getNextPort(uint16_t port) {
 }
 
 inline String base64Encode(const String& input) {
-  size_t outputLen;
-  unsigned char output[256];
-  mbedtls_base64_encode(output, sizeof(output), &outputLen,
-                        (const unsigned char*)input.c_str(), input.length());
-  return String((char*)output).substring(0, outputLen);
+  size_t outputLen = 0;
+  unsigned char output[256] = {0};
+  if (mbedtls_base64_encode(output, sizeof(output) - 1, &outputLen,
+                            (const unsigned char*)input.c_str(), input.length()) != 0) {
+    return "";
+  }
+  output[min(outputLen, sizeof(output) - 1)] = '\0';
+  return String((char*)output);
 }
 
 inline static void printHex(const uint8_t *data, size_t len) {

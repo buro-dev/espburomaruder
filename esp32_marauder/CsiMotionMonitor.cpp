@@ -28,6 +28,16 @@ String csiScreenName(String value) {
 bool CsiMotionMonitor::takeWiFi() {
   if (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF)
     wifi_scan_obj.StopScan(wifi_scan_obj.currentScanMode);
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    if (wifi_scan_obj.wifi_connected || wifi_scan_obj.wifi_initialized) {
+      wifi_scan_obj.wifi_connected = false;
+      wifi_scan_obj.wifi_initialized = true;
+      wifi_scan_obj.shutdownWiFi();
+      delay(15);
+    }
+    esp_netif_init();
+    esp_event_loop_create_default();
+  #endif
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
   init.csi_enable = true;
   esp_err_t result = esp_wifi_init(&init);
@@ -169,6 +179,7 @@ void CsiMotionMonitor::stop() {
 }
 
 void CsiMotionMonitor::recalibrate() {
+  esp_wifi_set_csi(false);
   write_index_ = read_index_ = 0;
   accepted_ = dropped_ = 0;
   started_ms_ = millis();
@@ -183,6 +194,7 @@ void CsiMotionMonitor::recalibrate() {
   last_serial_ms_ = 0;
   memset(history_, 0, sizeof(history_));
   history_head_ = 0;
+  esp_wifi_set_csi(true);
 }
 
 void CsiMotionMonitor::callback(void* context, wifi_csi_info_t* info) {

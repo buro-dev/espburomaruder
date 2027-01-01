@@ -58,10 +58,11 @@ class BuroHardware {
     static uint8_t decToBcd(uint8_t val);
     static uint8_t bcdToDec(uint8_t val);
 
-    void rtcWriteByte(uint8_t data);
+    void rtcWriteByte(uint8_t data, bool release_dat = false);
     uint8_t rtcReadByte();
     void rtcWriteReg(uint8_t cmd, uint8_t val);
     uint8_t rtcReadReg(uint8_t cmd);
+    bool rtcReadBurst(uint8_t* out_regs, uint8_t count);
 
   public:
     void begin();
@@ -69,6 +70,7 @@ class BuroHardware {
 
     // DS1302 RTC
     bool readTime(BuroDateTime& out);
+    String timeStringHHMM();
     void setTime(const BuroDateTime& dt);
     bool isRtcRunning();
 

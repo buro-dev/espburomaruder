@@ -148,10 +148,11 @@ bool Settings::begin() {
   String json_string;
   DynamicJsonDocument jsonBuffer(JSON_SETTING_SIZE);
   DeserializationError error = deserializeJson(jsonBuffer, settingsFile);
-  if (error)
-    Serial.println(error.f_str());
-
   settingsFile.close();
+  if (error) {
+    Serial.println(error.f_str());
+    return false;
+  }
 
   bool settings_changed = false;
   JsonObject saved_wifi_setting = findSavedWifiSetting(jsonBuffer);
@@ -211,7 +212,7 @@ bool Settings::begin() {
 // loadSetting<T> — O(1), zero heap, reads straight from the cache struct.
 // ---------------------------------------------------------------------------
 
-template <typename T> T Settings::loadSetting(const char* key) {}
+template <typename T> T Settings::loadSetting(const char* key) { return T{}; }
 
 // Get type int settings
 template <> int Settings::loadSetting<int>(const char* key) {
@@ -348,7 +349,7 @@ template <> uint8_t Settings::loadSetting<uint8_t>(const char* key) {
 // ---------------------------------------------------------------------------
 
 template <typename T>
-T Settings::saveSetting(const char* key, bool value) {}
+T Settings::saveSetting(const char* key, bool value) { return T{}; }
 
 template <> bool Settings::saveSetting<bool>(const char* key, bool value) {
   DynamicJsonDocument json(JSON_SETTING_SIZE);
@@ -404,7 +405,7 @@ template <> bool Settings::saveSetting<bool>(const char* key, bool value) {
 }
 
 template <typename T>
-T Settings::saveSetting(const char* key, String value) {}
+T Settings::saveSetting(const char* key, String value) { return T{}; }
 
 template <> bool Settings::saveSetting<bool>(const char* key, String value) {
   DynamicJsonDocument json(JSON_SETTING_SIZE);
@@ -582,7 +583,11 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
 
     jsonBuffer["Settings"][5]["name"] = "ChanHop";
     jsonBuffer["Settings"][5]["type"] = "bool";
-    jsonBuffer["Settings"][5]["value"] = false;
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      jsonBuffer["Settings"][5]["value"] = true;
+    #else
+      jsonBuffer["Settings"][5]["value"] = false;
+    #endif
     jsonBuffer["Settings"][5]["range"]["min"] = false;
     jsonBuffer["Settings"][5]["range"]["max"] = true;
 

@@ -179,7 +179,7 @@
 #define WIFI_SCAN_DISPLAY_AP_INFO 83
 #define BT_SCAN_FOX_HUNT 84
 #define BT_SCAN_IBEACON 85
-#define BT_FINDMY_SOUND 85
+#define BT_FINDMY_SOUND 91
 #define BT_ATTACK_FINDMY_LIVE 86
 #define REMOTE_ID_SCAN_ALL 87
 #define REMOTE_ID_SCAN_TARGET 88
@@ -475,7 +475,8 @@ class WiFiScan
   
     #if defined(HAS_SCREEN) && (defined(HAS_ILI9341) || \
         (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
-        defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV))
+        defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+        defined(MARAUDER_CUSTOM_S3_OVERRIDE))
       static const uint8_t PACKET_MONITOR_COLUMN_WIDTH = 4;
       #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
         static const uint8_t PACKET_MONITOR_GRAPH_LEFT = 24;
@@ -833,6 +834,15 @@ class WiFiScan
     bool throwThatShitInACircle();
     void displayTargetFilter();
     void displayTransmitRate();
+    void displayAttackStatus();
+    void updateAttackStatus(uint32_t currentTime);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      void drawBuroScanHeader(const char* title, const char* hint = nullptr);
+      void updateBuroScanFooter(uint32_t currentTime, const char* metric_label,
+                                uint32_t metric_val,
+                                const char* right_hint = "U/D:CH R:HOP C:X");
+      void updateBuroNetProgress(const char* prefix, const String& value);
+    #endif
     void prepareScanStage(uint16_t color_1, uint16_t color_2);
     void setLEDMode(int mode);
     void setWiFiMode(wifi_mode_t mode, wifi_promiscuous_cb_t cb);
@@ -843,7 +853,6 @@ class WiFiScan
     void resetNetworkScanDisplay(const String& target_line, const String& status_line);
     void addNetworkScanDisplayResult(const String& result_line);
     void finishNetworkScanDisplay(const String& result_label);
-    void setNetworkInfo();
     void fullARP();
     bool readARP(IPAddress targ_ip);
     bool singleARP(IPAddress ip_addr);
@@ -947,6 +956,7 @@ class WiFiScan
 
 
   public:
+    void setNetworkInfo();
     void recordWardriveDevice(const String& name, int16_t rssi, uint8_t kind);
     struct FoxHuntTarget {
       uint8_t mac[6] = {};
@@ -1253,6 +1263,22 @@ class WiFiScan
     void channelHop(bool filtered = false, bool ranged = false);
     uint8_t currentScanMode = 0;
     bool guided_attack_profile = false;
+    String attack_status_title;
+    uint32_t attack_status_ms = 0;
+    uint32_t attack_status_last_count = 0;
+    uint32_t attack_status_last_ms = 0;
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      bool buro_attack_ui_drawn = false;
+      uint32_t buro_attack_started_ms = 0;
+      uint8_t buro_csa_target_ch = 0;
+      uint8_t buro_ble_spam_step = 0;
+      uint32_t buro_ble_spam_ms = 0;
+      String buro_ble_last_mac = "";
+      String buro_scan_title = "";
+      uint32_t buro_scan_hud_ms = 0;
+      uint32_t buro_scan_rx_count = 0;
+      uint32_t buro_analyzer_clear_ms = 0;
+    #endif
     void main(uint32_t currentTime);
     void StartScan(uint8_t scan_mode, uint16_t color = 0);
     void StopScan(uint8_t scan_mode);

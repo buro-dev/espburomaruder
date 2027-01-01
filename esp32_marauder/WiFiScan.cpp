@@ -1,5 +1,13 @@
 #include "esp_random.h"
 #include "WiFiScan.h"
+#ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+  #include "BuroHardware.h"
+  #include <lwip/icmp.h>
+  #include <lwip/inet_chksum.h>
+  #include <lwip/ip.h>
+  #include <lwip/ip4.h>
+  #include <lwip/sockets.h>
+#endif
 #include "StationSelection.h"
 #ifdef HAS_FACES_KEYBOARD
   #include "Keyboard.h"
@@ -597,21 +605,23 @@ extern "C" {
 
             bool match = false;
             String color = "";
-            for (int i = 0; i <= len - 4; i++) {
-              if (payLoad[i] == 0x81 && payLoad[i+1] == 0x30) {
-                match = true;
-                color = "Black";
-                break;
-              }
-              if (payLoad[i] == 0x82 && payLoad[i+1] == 0x30) {
-                match = true;
-                color = "White";
-                break;
-              }
-              if (payLoad[i] == 0x83 && payLoad[i+1] == 0x30) {
-                color = "Transparent";
-                match = true;
-                break;
+            if (len >= 4) {
+              for (int i = 0; i <= (int)len - 4; i++) {
+                if (payLoad[i] == 0x81 && payLoad[i+1] == 0x30) {
+                  match = true;
+                  color = "Black";
+                  break;
+                }
+                if (payLoad[i] == 0x82 && payLoad[i+1] == 0x30) {
+                  match = true;
+                  color = "White";
+                  break;
+                }
+                if (payLoad[i] == 0x83 && payLoad[i+1] == 0x30) {
+                  color = "Transparent";
+                  match = true;
+                  break;
+                }
               }
             }
 
@@ -1299,21 +1309,23 @@ extern "C" {
 
             bool match = false;
             String color = "";
-            for (int i = 0; i <= len - 4; i++) {
-              if (payLoad[i] == 0x81 && payLoad[i+1] == 0x30) {
-                match = true;
-                color = "Black";
-                break;
-              }
-              if (payLoad[i] == 0x82 && payLoad[i+1] == 0x30) {
-                match = true;
-                color = "White";
-                break;
-              }
-              if (payLoad[i] == 0x83 && payLoad[i+1] == 0x30) {
-                color = "Transparent";
-                match = true;
-                break;
+            if (len >= 4) {
+              for (int i = 0; i <= (int)len - 4; i++) {
+                if (payLoad[i] == 0x81 && payLoad[i+1] == 0x30) {
+                  match = true;
+                  color = "Black";
+                  break;
+                }
+                if (payLoad[i] == 0x82 && payLoad[i+1] == 0x30) {
+                  match = true;
+                  color = "White";
+                  break;
+                }
+                if (payLoad[i] == 0x83 && payLoad[i+1] == 0x30) {
+                  color = "Transparent";
+                  match = true;
+                  break;
+                }
               }
             }
 
@@ -1587,6 +1599,7 @@ extern "C" {
 
             // Final decision on marking as Flock Penguin battery
             if ((wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial)) || (wifi_scan_obj.checkFlockOUI(mac_char))) {
+              wifi_scan_obj.flock_devices++;
               mac.toUpperCase();
 
               Serial.print((String)rssi + " " + mac + "\n Name: " + name + "\n Serial: ");
@@ -2236,10 +2249,70 @@ void WiFiScan::retainBLEFoxHuntSubtype(MarauderBLEAdvertisedDevice* advertised_d
 #endif
 
 bool WiFiScan::isHostAlive(IPAddress ip) {
-  if (ip != IPAddress(0, 0, 0, 0))
-    return Ping.ping(ip, 1);  // 1 try, returns true if reply received
-  else
+  if (ip == IPAddress(0, 0, 0, 0))
     return false;
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int s = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+    if (s < 0)
+      return Ping.ping(ip, 1);
+
+    struct timeval tout;
+    tout.tv_sec = 0;
+    tout.tv_usec = 100000; // 100 ms LAN ICMP timeout (10x faster than ESP32Ping's 1 s)
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tout, sizeof(tout));
+
+    static uint16_t buro_ping_seq = 0;
+    const uint16_t seq = ++buro_ping_seq;
+    const uint16_t ping_id = 0xB070;
+
+    uint8_t pkt[sizeof(struct icmp_echo_hdr) + 16];
+    struct icmp_echo_hdr* iecho = reinterpret_cast<struct icmp_echo_hdr*>(pkt);
+    ICMPH_TYPE_SET(iecho, ICMP_ECHO);
+    ICMPH_CODE_SET(iecho, 0);
+    iecho->chksum = 0;
+    iecho->id = ping_id;
+    iecho->seqno = htons(seq);
+    for (size_t i = 0; i < 16; ++i)
+      pkt[sizeof(struct icmp_echo_hdr) + i] = static_cast<uint8_t>(i);
+    iecho->chksum = inet_chksum(iecho, sizeof(pkt));
+
+    struct sockaddr_in to = {};
+    to.sin_len = sizeof(to);
+    to.sin_family = AF_INET;
+    to.sin_addr.s_addr = static_cast<uint32_t>(ip);
+
+    const int sent = sendto(s, pkt, sizeof(pkt), 0, reinterpret_cast<struct sockaddr*>(&to), sizeof(to));
+    if (sent <= 0) {
+      closesocket(s);
+      return false;
+    }
+
+    const uint32_t deadline = millis() + 110;
+    bool alive = false;
+    while (static_cast<int32_t>(deadline - millis()) > 0) {
+      uint8_t rx[96];
+      struct sockaddr_in from = {};
+      socklen_t fromlen = sizeof(from);
+      const int len = recvfrom(s, rx, sizeof(rx), 0, reinterpret_cast<struct sockaddr*>(&from), &fromlen);
+      if (len <= 0)
+        break;
+      if (len >= static_cast<int>(sizeof(struct ip_hdr) + sizeof(struct icmp_echo_hdr))) {
+        const struct ip_hdr* iphdr = reinterpret_cast<const struct ip_hdr*>(rx);
+        const uint16_t iphdr_len = static_cast<uint16_t>(IPH_HL(iphdr)) * 4;
+        if (len >= static_cast<int>(iphdr_len + sizeof(struct icmp_echo_hdr))) {
+          const struct icmp_echo_hdr* reply = reinterpret_cast<const struct icmp_echo_hdr*>(rx + iphdr_len);
+          if (ICMPH_TYPE(reply) == ICMP_ER && reply->id == ping_id && reply->seqno == htons(seq)) {
+            alive = true;
+            break;
+          }
+        }
+      }
+    }
+    closesocket(s);
+    return alive;
+  #else
+    return Ping.ping(ip, 1);  // 1 try, returns true if reply received
+  #endif
 }
 
 bool WiFiScan::checkMem(size_t requestedBytes) {
@@ -2251,8 +2324,11 @@ int WiFiScan::clearList(uint8_t list_type) {
 
   if (list_type == CLEAR_APS) {
     num_cleared = access_points->size();
-    while (access_points->size() > 0)
+    while (access_points->size() > 0) {
+      AccessPoint ap = access_points->get(0);
+      delete ap.stations;
       access_points->remove(0);
+    }
     return num_cleared;
   }
   else if (list_type == CLEAR_IPS) {
@@ -2306,6 +2382,7 @@ int WiFiScan::clearList(uint8_t list_type) {
     ssids->clear();
     return num_cleared;
   }
+  return num_cleared;
 }
 
 bool WiFiScan::addSSID(String essid) {
@@ -2342,6 +2419,16 @@ int WiFiScan::generateSSIDs(int count) {
 }
 
 void WiFiScan::setNetworkInfo() {
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const wifi_mode_t mode = WiFi.getMode();
+    if ((mode == WIFI_MODE_AP || (WiFi.status() != WL_CONNECTED && WiFi.softAPIP() != IPAddress(0, 0, 0, 0))) &&
+        WiFi.softAPIP() != IPAddress(0, 0, 0, 0)) {
+      this->ip_addr = WiFi.softAPIP();
+      this->gateway = WiFi.softAPIP();
+      this->subnet = WiFi.softAPSubnetMask();
+      return;
+    }
+  #endif
   this->ip_addr = WiFi.localIP();
   this->gateway = WiFi.gatewayIP();
   this->subnet = WiFi.subnetMask();
@@ -2386,7 +2473,9 @@ void WiFiScan::resetNetworkScanDisplay(const String& target_line, const String& 
       display_obj.screen_buffer->clear();
     #endif
     uint16_t content_top = TFT_HEIGHT / 6;
-    #ifdef HAS_TOUCH
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      content_top = 34;
+    #elif defined(HAS_TOUCH)
       content_top = (TFT_HEIGHT / 6) * 1.3;
     #endif
     #ifdef MARAUDER_PANCAKE
@@ -2398,6 +2487,9 @@ void WiFiScan::resetNetworkScanDisplay(const String& target_line, const String& 
     display_obj.tft.setTextWrap(false);
     display_obj.queueLine(String(WHITE_KEY) + target_line);
     display_obj.queueLine(String(CYAN_KEY) + status_line);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.displayBuffer();
+    #endif
   #endif
 }
 
@@ -2405,6 +2497,9 @@ void WiFiScan::addNetworkScanDisplayResult(const String& result_line) {
   this->network_scan_result_count++;
   #ifdef HAS_SCREEN
     display_obj.queueLine(String(GREEN_KEY) + result_line);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.displayBuffer();
+    #endif
   #endif
 }
 
@@ -2413,6 +2508,10 @@ void WiFiScan::finishNetworkScanDisplay(const String& result_label) {
     display_obj.queueLine(
       String(CYAN_KEY) + "Done - " + String(this->network_scan_result_count) + " " + result_label
     );
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.displayBuffer();
+      updateBuroNetProgress("DONE", String(this->network_scan_result_count) + " " + result_label);
+    #endif
   #endif
 }
 // GCOVR_EXCL_STOP
@@ -2438,6 +2537,8 @@ bool WiFiScan::joinWiFi(String ssid, String password, bool gui, bool save_creden
   //esp_wifi_set_mode(WIFI_IF_STA);
 
   #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    WiFi.setAutoReconnect(true);
+    WiFi.setSleep(false);
     WiFi.setMinSecurity(password.length() > 0 ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN);
     if ((this->sta_mac[0] & 0x01) == 0 &&
         (this->sta_mac[0] | this->sta_mac[1] | this->sta_mac[2] |
@@ -2502,6 +2603,11 @@ bool WiFiScan::joinWiFi(String ssid, String password, bool gui, bool save_creden
   }
   this->connected_network = ssid;
   this->setNetworkInfo();
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    WiFi.setAutoReconnect(true);
+    WiFi.setSleep(false);
+    this->wifi_connected = true;
+  #endif
   if (gui) 
     this->showNetworkInfo();
 
@@ -2776,6 +2882,9 @@ bool WiFiScan::startWiFi(String ssid, String password, bool gui) {
   
   this->connected_network = ssid;
   this->setNetworkInfo();
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    this->wifi_connected = true;
+  #endif
   
   this->showNetworkInfo();
 
@@ -2793,7 +2902,23 @@ void WiFiScan::initWiFi(uint8_t scan_mode) {
   // Set the channel
   if (scan_mode != WIFI_SCAN_OFF) {
     //Serial.println(F("Initializing WiFi settings..."));
-    this->changeChannel();
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      const bool sta_net_mode =
+          (scan_mode == WIFI_CONNECTED) || (scan_mode == OTA_UPDATE) ||
+          (scan_mode == ESP_UPDATE) || (scan_mode == LV_JOIN_WIFI) ||
+          (scan_mode == WIFI_PING_SCAN) || (scan_mode == WIFI_ARP_SCAN) ||
+          (scan_mode == WIFI_PORT_SCAN_ALL) ||
+          (scan_mode == WIFI_SCAN_SSH) || (scan_mode == WIFI_SCAN_TELNET) ||
+          (scan_mode == WIFI_SCAN_SMTP) || (scan_mode == WIFI_SCAN_DNS) ||
+          (scan_mode == WIFI_SCAN_HTTP) || (scan_mode == WIFI_SCAN_HTTPS) ||
+          (scan_mode == WIFI_SCAN_RDP);
+      // Never force esp_wifi_set_channel() while connected to a router/AP;
+      // switching radio channel breaks active STA association.
+      if (!sta_net_mode)
+        this->changeChannel();
+    #else
+      this->changeChannel();
+    #endif
   
     this->force_pmkid = settings_obj.loadSetting<bool>(text_table4[5]);
     this->force_probe = settings_obj.loadSetting<bool>(text_table4[6]);
@@ -2827,6 +2952,27 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
     #endif
     StopScan(scan_mode);
   } else {
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      buro_scan_rx_count = 0;
+      buro_scan_hud_ms = 0;
+      const bool needs_sta_net =
+          (scan_mode == WIFI_CONNECTED) || (scan_mode == OTA_UPDATE) ||
+          (scan_mode == ESP_UPDATE) || (scan_mode == LV_JOIN_WIFI) ||
+          (scan_mode == WIFI_PING_SCAN) || (scan_mode == WIFI_ARP_SCAN) ||
+          (scan_mode == WIFI_PORT_SCAN_ALL) ||
+          (scan_mode == WIFI_SCAN_SSH) || (scan_mode == WIFI_SCAN_TELNET) ||
+          (scan_mode == WIFI_SCAN_SMTP) || (scan_mode == WIFI_SCAN_DNS) ||
+          (scan_mode == WIFI_SCAN_HTTP) || (scan_mode == WIFI_SCAN_HTTPS) ||
+          (scan_mode == WIFI_SCAN_RDP);
+      if (!needs_sta_net && (this->wifi_connected || WiFi.getMode() != WIFI_MODE_NULL)) {
+        WiFi.softAPdisconnect(true);
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        delay(20);
+        this->wifi_connected = false;
+        this->shutdownWiFi();
+      }
+    #endif
     #ifdef HAS_ACT_LED
       digitalWrite(ACT_LED_PIN, HIGH);
     #endif
@@ -3105,6 +3251,16 @@ void WiFiScan::startWiFiAttacks(uint8_t scan_mode, uint16_t color, const char* t
     display_obj.tft.setTextColor(TFT_GREEN, TFT_BLACK);
   #endif
 
+  attack_status_title = title_string;
+  attack_status_ms = 0;
+  attack_status_last_count = 0;
+  attack_status_last_ms = millis();
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    buro_attack_ui_drawn = false;
+    buro_attack_started_ms = millis();
+    buro_csa_target_ch = 0;
+  #endif
+
   if ((scan_mode == WIFI_ATTACK_DEAUTH) ||
       (scan_mode == WIFI_ATTACK_DEAUTH_TARGETED) ||
       (scan_mode == WIFI_ATTACK_AUTH) ||
@@ -3115,7 +3271,9 @@ void WiFiScan::startWiFiAttacks(uint8_t scan_mode, uint16_t color, const char* t
       (scan_mode == WIFI_ATTACK_AP_SPAM) ||
       (scan_mode == WIFI_ATTACK_CSA) ||
       (scan_mode == WIFI_ATTACK_QUIET)) {
-    this->displayTargetFilter();
+    #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
+      this->displayTargetFilter();
+    #endif
   }
 
   //wifi_ap_config_t ap_config;
@@ -3130,6 +3288,8 @@ void WiFiScan::startWiFiAttacks(uint8_t scan_mode, uint16_t color, const char* t
   }
         
   packets_sent = 0;
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -3143,6 +3303,7 @@ void WiFiScan::startWiFiAttacks(uint8_t scan_mode, uint16_t color, const char* t
     esp_wifi_set_mode(WIFI_MODE_STA);
   }
   esp_wifi_start();
+  esp_wifi_set_ps(WIFI_PS_NONE);
   this->setMac();
   this->changeChannel(this->set_channel);
   esp_wifi_set_promiscuous(true);
@@ -3181,7 +3342,9 @@ bool WiFiScan::shutdownWiFi() {
       esp_wifi_stop();
       esp_wifi_restore();
       esp_wifi_deinit();
-      esp_netif_deinit(); 
+      #ifndef HAS_IDF_3
+        esp_netif_deinit();
+      #endif
     }
 
     this->setLEDMode(MODE_OFF);
@@ -3211,7 +3374,11 @@ bool WiFiScan::shutdownBLE() {
       delay(100);
 
 
-      NimBLEDevice::deinit();
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      pBLEScan = nullptr;
+      pAdvertising = nullptr;
+    #endif
+    NimBLEDevice::deinit();
 
       this->_analyzer_value = 0;
       this->bt_frames = 0;
@@ -3239,6 +3406,21 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
         (currentScanMode == REMOTE_ID_SCAN_TARGET))
       finishRemoteIdGpx();
   #endif
+  if ((currentScanMode == WIFI_SCAN_EVIL_PORTAL) || evil_portal_obj.has_ap) {
+    #ifdef HAS_SCREEN
+      for (int i = 0; i < TFT_WIDTH; i++) {
+        this->_analyzer_values[i] = 0;
+      }
+      this->analyzer_name_string = "";
+      this->analyzer_name_update = true;
+    #endif
+    // Portal teardown runs before shutdownWiFi() on both headed and headless targets.
+    evil_portal_obj.cleanup();
+    evil_portal_obj.has_ap = false;
+    if ((currentScanMode == WIFI_SCAN_EVIL_PORTAL) && (WiFi.status() != WL_CONNECTED))
+      this->wifi_connected = false;
+  }
+
   if ((currentScanMode == WIFI_SCAN_PROBE) ||
   (currentScanMode == WIFI_SCAN_SAE_COMMIT) ||
   (currentScanMode == WIFI_SCAN_AP) ||
@@ -3295,7 +3477,27 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
   (currentScanMode == LV_JOIN_WIFI) ||
   (this->wifi_initialized))
   {
-    this->shutdownWiFi();
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      const bool was_sta_net_scan =
+          (currentScanMode == WIFI_PING_SCAN) || (currentScanMode == WIFI_ARP_SCAN) ||
+          (currentScanMode == WIFI_PORT_SCAN_ALL) ||
+          (currentScanMode == WIFI_SCAN_SSH) || (currentScanMode == WIFI_SCAN_TELNET) ||
+          (currentScanMode == WIFI_SCAN_SMTP) || (currentScanMode == WIFI_SCAN_DNS) ||
+          (currentScanMode == WIFI_SCAN_HTTP) || (currentScanMode == WIFI_SCAN_HTTPS) ||
+          (currentScanMode == WIFI_SCAN_RDP) || (currentScanMode == WIFI_CONNECTED);
+      if (was_sta_net_scan &&
+          (WiFi.status() == WL_CONNECTED ||
+           (WiFi.getMode() == WIFI_MODE_STA && this->connected_network.length() > 0))) {
+        this->wifi_connected = true;
+      }
+      if (!was_sta_net_scan || !this->wifi_connected) {
+        this->shutdownWiFi();
+      } else {
+        this->setLEDMode(MODE_OFF);
+      }
+    #else
+      this->shutdownWiFi();
+    #endif
 
     if (!this->wifi_connected) {
       this->connected_network = "";
@@ -3336,10 +3538,6 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
 
       WiFi.removeEvent(eventId);
     #endif
-
-    // Portal teardown is required on headless targets too.
-    evil_portal_obj.cleanup();
-    evil_portal_obj.has_ap = false;
   }
 
   if ((currentScanMode == GPS_TRACKER) ||
@@ -3417,7 +3615,12 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
 }
 
 void WiFiScan::getMAC(bool get_sta, uint8_t* mac) {
-  char *buf;
+  if (this->wifi_connected) {
+    esp_wifi_get_mac(get_sta ? WIFI_IF_STA : WIFI_IF_AP, mac);
+    return;
+  }
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -3498,12 +3701,13 @@ inline uint32_t WiFiScan::hash_mac(const uint8_t mac[6]) {
 
 int WiFiScan::update_mac_entry(const uint8_t mac[6], int8_t rssi, bool bt) {
   const uint32_t now_ms = millis();
-  const uint32_t start_idx = hash_mac(mac) & (mac_history_len_half - 1);
+  // mac_history_len_half may not be a power of 2 (e.g. 50 when mac_history_len == 100); use modulo!
+  const uint32_t start_idx = hash_mac(mac) % mac_history_len_half;
 
   int32_t first_tombstone = -1;
 
   for (uint32_t probe = 0; probe < mac_history_len_half; probe++) {
-    const uint32_t idx = (start_idx + probe) & (mac_history_len_half - 1);
+    const uint32_t idx = (start_idx + probe) % mac_history_len_half;
 
     switch (mac_entry_state[idx]) {
 
@@ -3912,9 +4116,14 @@ void WiFiScan::writeNetworkInfo() {
 }
 
 void WiFiScan::setWiFiMode(wifi_mode_t mode, wifi_promiscuous_cb_t cb) {
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_set_storage(WIFI_STORAGE_RAM);
   esp_wifi_set_mode(mode);
   esp_wifi_start();
+  // Promiscuous RX loses beacons/frames while the modem sleeps between DTIMs.
+  // Keep the radio awake for every sniffer/attack mode that uses this path.
+  esp_wifi_set_ps(WIFI_PS_NONE);
   this->setMac();
   esp_wifi_set_promiscuous(true);
   esp_wifi_set_promiscuous_filter(&filt);
@@ -3958,6 +4167,21 @@ void WiFiScan::RunPingScan(uint8_t scan_mode, uint16_t color) {
         display_obj.tft.drawCentreString("ARP Scan",SCREEN_WIDTH / 2,16,2);
     #endif
     this->prepareScanStage(TFT_RED, TFT_BLACK);
+  #endif
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    this->setNetworkInfo();
+    if (WiFi.status() == WL_CONNECTED)
+      WiFi.setSleep(false);
+    drawBuroScanHeader(scan_mode == WIFI_PING_SCAN ? "PING SCAN" : "ARP SCAN", nullptr);
+    if (this->ip_addr == IPAddress(0, 0, 0, 0)) {
+      Serial.println(F("[BURO] Not connected to WiFi (IP is 0.0.0.0)"));
+      #ifdef HAS_SCREEN
+        this->resetNetworkScanDisplay("Local 0.0.0.0", "Join WiFi first!");
+        updateBuroNetProgress("WIFI", "Not connected");
+      #endif
+      this->scan_complete = true;
+      return;
+    }
   #endif
   this->current_scan_ip = getNetworkIP(this->ip_addr, this->subnet);
   this->last_scan_ip = IPAddress(0, 0, 0, 0);
@@ -4038,6 +4262,33 @@ void WiFiScan::RunPortScanAll(uint8_t scan_mode, uint16_t color) {
     this->prepareScanStage(TFT_RED, TFT_BLACK);
   #endif
 
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    this->setNetworkInfo();
+    if (WiFi.status() == WL_CONNECTED)
+      WiFi.setSleep(false);
+    if (scan_mode == WIFI_PORT_SCAN_ALL && this->current_scan_ip == IPAddress(0, 0, 0, 0)) {
+      this->current_scan_ip = this->gateway;
+    }
+    const char* port_hdr =
+      scan_mode == WIFI_SCAN_SSH ? "SSH SCAN" :
+      scan_mode == WIFI_SCAN_TELNET ? "TELNET SCAN" :
+      scan_mode == WIFI_SCAN_SMTP ? "SMTP SCAN" :
+      scan_mode == WIFI_SCAN_DNS ? "DNS SCAN" :
+      scan_mode == WIFI_SCAN_HTTP ? "HTTP SCAN" :
+      scan_mode == WIFI_SCAN_HTTPS ? "HTTPS SCAN" :
+      scan_mode == WIFI_SCAN_RDP ? "RDP SCAN" : "PORT SCAN ALL";
+    drawBuroScanHeader(port_hdr, nullptr);
+    if (this->ip_addr == IPAddress(0, 0, 0, 0)) {
+      Serial.println(F("[BURO] Not connected to WiFi (IP is 0.0.0.0)"));
+      #ifdef HAS_SCREEN
+        this->resetNetworkScanDisplay("Local 0.0.0.0", "Join WiFi first!");
+        updateBuroNetProgress("WIFI", "Not connected");
+      #endif
+      this->scan_complete = true;
+      return;
+    }
+  #endif
+
   this->current_scan_port = 0;
   if ((scan_mode == WIFI_SCAN_SSH) ||
       (scan_mode == WIFI_SCAN_TELNET) ||
@@ -4058,7 +4309,11 @@ void WiFiScan::RunPortScanAll(uint8_t scan_mode, uint16_t color) {
   String scan_status;
   if (scan_mode == WIFI_PORT_SCAN_ALL) {
     scan_target = String("Target ") + this->current_scan_ip.toString();
-    scan_status = "Scanning ports 1-65535...";
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      scan_status = "Scanning top 64 ports...";
+    #else
+      scan_status = "Scanning ports 1-65535...";
+    #endif
   }
   else {
     const uint16_t service_port =
@@ -4423,7 +4678,10 @@ void WiFiScan::RunEvilPortal(uint8_t scan_mode, uint16_t color) {
 
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_WHITE, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      drawBuroScanHeader("EVIL PORTAL", "172.0.0.1 Captive");
+      updateBuroScanFooter(millis(), "AP", 1, "C:EXIT");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       display_obj.tft.drawCentreString(" Evil Portal ",SCREEN_WIDTH / 2,16,2);
     #endif
@@ -4434,7 +4692,17 @@ void WiFiScan::RunEvilPortal(uint8_t scan_mode, uint16_t color) {
     esp_wifi_init(&cfg);
   #endif
 
-  evil_portal_obj.begin(ssids, access_points);
+  if (!evil_portal_obj.begin(ssids, access_points)) {
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      drawBuroScanHeader("EVIL PORTAL", "Config error!");
+      this->resetNetworkScanDisplay("Portal failed", "Select AP or SSID");
+      updateBuroNetProgress("PORTAL", "Need AP or SSID");
+    #endif
+    this->wifi_initialized = false;
+    return;
+  }
+  if (evil_portal_obj.ap_index > -1 && evil_portal_obj.ap_index < access_points->size())
+    this->changeChannel(access_points->get(evil_portal_obj.ap_index).channel);
   this->wifi_initialized = true;
   initTime = millis();
 }
@@ -4453,7 +4721,10 @@ void WiFiScan::RunAPScan(uint8_t scan_mode, uint16_t color) {
       display_obj.tft.setTextColor(TFT_WHITE, color);
     else
       display_obj.tft.setTextColor(TFT_BLACK, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      drawBuroScanHeader(scan_mode == WIFI_SCAN_AP_STA ? "SCAN AP/STA" : "SCAN APs",
+                         "Scanning channels...");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       if (scan_mode != WIFI_SCAN_AP_STA)
         display_obj.tft.drawCentreString(text_table4[44],SCREEN_WIDTH / 2,16,2);
@@ -4463,8 +4734,8 @@ void WiFiScan::RunAPScan(uint8_t scan_mode, uint16_t color) {
     this->prepareScanStage(TFT_GREEN, TFT_BLACK);
   #endif
 
-  delete access_points;
-  access_points = new LinkedList<AccessPoint>();
+  this->clearList(CLEAR_APS);
+  this->clearList(CLEAR_STA);
 
   esp_netif_init();
   esp_event_loop_create_default();
@@ -5006,7 +5277,45 @@ void WiFiScan::RunInfo() {
   const esp_partition_t* running_partition = esp_ota_get_running_partition();
   const String app_partition = running_partition ? String(running_partition->label) : String("unknown");
 
-  #ifdef HAS_SCREEN
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const BuroTheme& th = buro_hw.theme();
+    drawBuroScanHeader("DEVICE INFO", "Modded by Burak");
+    display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, TFT_BLACK);
+    display_obj.tft.setFreeFont(NULL);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.setTextWrap(false);
+    int16_t y = 37;
+    auto infoRow = [&](const char* k, const String& v, uint16_t vc) {
+      if (y > 136) return;
+      display_obj.tft.setCursor(2, y);
+      display_obj.tft.setTextColor(th.muted, TFT_BLACK);
+      display_obj.tft.print(k);
+      display_obj.tft.setTextColor(vc, TFT_BLACK);
+      display_obj.tft.print(v.substring(0, 21 - strlen(k)));
+      y += 11;
+    };
+    infoRow("Ver: ", String(MARAUDER_VERSION), th.accent);
+    infoRow("HW : ", String(HARDWARE_NAME), TFT_WHITE);
+    infoRow("CPU: ", String(ESP.getCpuFreqMHz()) + "MHz " + String(ESP.getFreeHeap() / 1024) + "KB", th.secondary);
+    infoRow("IDF: ", String(esp_get_idf_version()).substring(0, 14), th.muted);
+    infoRow("Part:", app_partition, th.muted);
+    infoRow("WSL: ", String(this->wsl_bypass_enabled ? "Enabled" : "Disabled"), this->wsl_bypass_enabled ? th.ok : th.muted);
+    infoRow("STA: ", screenMac(macToString(sta_mac)), TFT_WHITE);
+    infoRow("AP : ", screenMac(macToString(ap_mac)), TFT_WHITE);
+    if (this->wifi_connected)
+      infoRow("IP : ", this->ip_addr.toString(), th.ok);
+    else
+      infoRow("RTC: ", buro_hw.timeStringHHMM(), th.secondary);
+
+    display_obj.tft.fillRect(0, SCREEN_HEIGHT - 12, SCREEN_WIDTH, 12, th.panel);
+    display_obj.tft.drawFastHLine(0, SCREEN_HEIGHT - 12, SCREEN_WIDTH, th.secondary);
+    display_obj.tft.setCursor(2, SCREEN_HEIGHT - 10);
+    display_obj.tft.setTextColor(th.accent, th.panel);
+    display_obj.tft.print("Modded by Burak");
+    display_obj.tft.setCursor(SCREEN_WIDTH - 38, SCREEN_HEIGHT - 10);
+    display_obj.tft.setTextColor(th.secondary, th.panel);
+    display_obj.tft.print("[<]BK");
+  #elif defined(HAS_SCREEN)
     display_obj.tft.setTextWrap(false);
     display_obj.tft.setFreeFont(NULL);
     display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
@@ -5028,19 +5337,19 @@ void WiFiScan::RunInfo() {
   Serial.println(text_table4[22] + (String)esp_get_idf_version());
 
   if (this->wsl_bypass_enabled) {
-    #ifdef HAS_SCREEN
+    #if defined(HAS_SCREEN) && !defined(MARAUDER_CUSTOM_S3_OVERRIDE)
       display_obj.tft.println(text_table4[23]);
     #endif
     Serial.println(text_table4[23]);
   }
   else {
-    #ifdef HAS_SCREEN
+    #if defined(HAS_SCREEN) && !defined(MARAUDER_CUSTOM_S3_OVERRIDE)
       display_obj.tft.println(text_table4[24]);
     #endif
     Serial.println(text_table4[24]);
   }
 
-  #ifdef HAS_SCREEN
+  #if defined(HAS_SCREEN) && !defined(MARAUDER_CUSTOM_S3_OVERRIDE)
     display_obj.tft.println(text_table4[25] + screenMac(macToString(sta_mac)));
     display_obj.tft.println(text_table4[26] + screenMac(macToString(ap_mac)));
   #endif
@@ -5136,7 +5445,8 @@ void WiFiScan::RunPacketMonitor(uint8_t scan_mode, uint16_t color) {
   // GCOVR_EXCL_START -- Packet Monitor presentation requires a hardware TFT.
   #if defined(HAS_SCREEN) && (defined(HAS_ILI9341) || \
       (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
-      defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV))
+      defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+      defined(MARAUDER_CUSTOM_S3_OVERRIDE))
     if (scan_mode == WIFI_PACKET_MONITOR)
       this->resetPacketMonitorGraph();
   #endif
@@ -5154,6 +5464,40 @@ void WiFiScan::RunPacketMonitor(uint8_t scan_mode, uint16_t color) {
     }
     else {
       this->setupScanDisplayArea(TFT_WHITE, color);
+      this->prepareScanStage(TFT_GREEN, TFT_BLACK);
+    }
+  #elif defined(MARAUDER_CUSTOM_S3_OVERRIDE)
+    if (scan_mode == WIFI_PACKET_MONITOR) {
+      display_obj.display_buffer->clear();
+      #ifdef SCREEN_BUFFER
+        display_obj.screen_buffer->clear();
+      #endif
+      display_obj.tft.setRotation(SCREEN_ORIENTATION);
+      display_obj.tft.fillScreen(TFT_BLACK);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextSize(1);
+      this->drawPacketMonitorControls();
+      this->drawPacketMonitorGraphs();
+    }
+    else {
+      this->mgmt_frames = 0;
+      this->data_frames = 0;
+      this->beacon_frames = 0;
+      this->req_frames = 0;
+      this->resp_frames = 0;
+      this->deauth_frames = 0;
+      this->eapol_frames = 0;
+      this->min_rssi = 0;
+      this->max_rssi = -128;
+      this->setupScanDisplayArea(TFT_WHITE, color);
+      if (scan_mode == WIFI_SCAN_PACKET_RATE)
+        drawBuroScanHeader("PACKET COUNT", nullptr);
+      else if (scan_mode == WIFI_SCAN_CHAN_ANALYZER)
+        drawBuroScanHeader("CHAN ANALYZER", nullptr);
+      else if (scan_mode == WIFI_SCAN_CHAN_ACT) {
+        memset(this->channel_activity, 0, sizeof(this->channel_activity));
+        drawBuroScanHeader("CHAN SUMMARY", "All Channels");
+      }
       this->prepareScanStage(TFT_GREEN, TFT_BLACK);
     }
   #elif defined(HAS_ILI9341)
@@ -5236,6 +5580,8 @@ void WiFiScan::RunPacketMonitor(uint8_t scan_mode, uint16_t color) {
   // GCOVR_EXCL_STOP
 
   //Serial.println(F("Running packet scan..."));
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -5256,7 +5602,7 @@ void WiFiScan::RunPacketMonitor(uint8_t scan_mode, uint16_t color) {
   this->changeChannel(this->set_channel);
   //esp_wifi_set_channel(set_channel, WIFI_SECOND_CHAN_NONE);
   this->wifi_initialized = true;
-  uint32_t initTime = millis();
+  this->initTime = millis();
 }
 
 void WiFiScan::RunEapolScan(uint8_t scan_mode, uint16_t color) {
@@ -5313,7 +5659,9 @@ void WiFiScan::RunEapolScan(uint8_t scan_mode, uint16_t color) {
     
     #ifdef HAS_SCREEN
       this->setupScanDisplayArea(TFT_WHITE, color);
-      #ifdef HAS_FULL_SCREEN
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        drawBuroScanHeader("EAPOL SNIFF", "Wait EAPOL/PMKID...");
+      #elif defined(HAS_FULL_SCREEN)
         display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
         display_obj.tft.drawCentreString("EAPOL Sniff",SCREEN_WIDTH / 2,16,2);
       #endif
@@ -5324,6 +5672,8 @@ void WiFiScan::RunEapolScan(uint8_t scan_mode, uint16_t color) {
     #endif
 //  #endif
 
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -5363,13 +5713,17 @@ void WiFiScan::RunPineScan(uint8_t scan_mode, uint16_t color) {
   
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_BLACK, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      drawBuroScanHeader("DETECT PINEAPPLE", "Scanning beacons...");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       display_obj.tft.drawCentreString(text_table4[48],SCREEN_WIDTH / 2,16,2);
     #endif
     this->prepareScanStage(TFT_RED, TFT_BLACK);
   #endif
   
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -5399,13 +5753,17 @@ void WiFiScan::RunMultiSSIDScan(uint8_t scan_mode, uint16_t color) {
   
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_BLACK, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      drawBuroScanHeader("DETECT MULTISSID", "Tracking BSSIDs...");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       display_obj.tft.drawCentreString(text_table4[49],SCREEN_WIDTH / 2,16,2);
     #endif
     this->prepareScanStage(TFT_BLUE, TFT_BLACK);
   #endif
   
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -5424,13 +5782,17 @@ void WiFiScan::RunPwnScan(uint8_t scan_mode, uint16_t color) {
 
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_WHITE, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      drawBuroScanHeader("PWNAGOTCHI", "Wait Pwn beacons...");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       display_obj.tft.drawCentreString(text_table4[37],SCREEN_WIDTH / 2,16,2);
     #endif
     this->prepareScanStage(TFT_GREEN, TFT_BLACK);
   #endif
   
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -5937,6 +6299,8 @@ bool WiFiScan::backendFindMySound(NimBLEAddress& address, bool gui) {
   }
 
   this->releaseNimbleClient();
+  pBLEScan = nullptr;
+  pAdvertising = nullptr;
   NimBLEDevice::deinit(true);
 
   return send_success;
@@ -6015,7 +6379,11 @@ void WiFiScan::initializeFindMyScan() {
   pBLEScan->setWindow(30);  // less or equal setInterval value
   pBLEScan->setMaxResults(0);
   pBLEScan->setDuplicateFilter(false);
-  pBLEScan->start(0, scanCompleteCB, false);
+  #ifdef HAS_NIMBLE_2
+    pBLEScan->start(0, false, false);
+  #else
+    pBLEScan->start(0, scanCompleteCB, false);
+  #endif
   this->setLEDMode(MODE_SNIFF);
   this->ble_initialized = true;
   Serial.println("Initialized NimBLEDevice scan");
@@ -6024,6 +6392,72 @@ void WiFiScan::initializeFindMyScan() {
 
 void WiFiScan::executeBLESpam(EBLEPayloadType type) {
   #ifdef HAS_BT
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    {
+      uint32_t now_time = millis();
+      if (buro_ble_spam_ms != 0 && (now_time - buro_ble_spam_ms < 85))
+        return;
+      buro_ble_spam_ms = now_time;
+
+      uint8_t macAddr[6];
+      generateRandomMac(macAddr);
+      if (type == Airtag) {
+        bool has_at = false;
+        for (int i = 0; i < airtags->size(); i++) {
+          AirTag airtag = airtags->get(i);
+          if (airtag.selected) {
+            convertMacStringToUint8(airtag.mac, macAddr);
+            macAddr[5] -= 2;
+            has_at = true;
+            break;
+          }
+        }
+        if (!has_at) return;
+      }
+
+      if (NimBLEDevice::isInitialized())
+        NimBLEDevice::deinit(true);
+      this->setBaseMacAddress(macAddr);
+      NimBLEDevice::init("");
+      #ifdef HAS_NIMBLE_2
+        NimBLEDevice::setPower(20);
+      #endif
+      NimBLEServer *pServer = NimBLEDevice::createServer();
+      pAdvertising = pServer->getAdvertising();
+      EBLEPayloadType payload_type = (type == Apple2) ? Apple : type;
+      NimBLEAdvertisementData advertisementData = this->GetUniversalAdvertisementData(payload_type);
+      pAdvertising->setAdvertisementData(advertisementData);
+      #ifdef HAS_NIMBLE_2
+        if (type == Apple2 || type == Apple) {
+          pAdvertising->setConnectableMode((random(2) == 0) ? BLE_GAP_CONN_MODE_NON : BLE_GAP_CONN_MODE_UND);
+          pAdvertising->setDiscoverableMode(random(3));
+        }
+        pAdvertising->setMinInterval(0x20);
+        pAdvertising->setMaxInterval(0x20);
+        pAdvertising->setPreferredParams(0x20, 0x20);
+      #else
+        pAdvertising->setMaxInterval(0x20);
+        pAdvertising->setMinInterval(0x20);
+        pAdvertising->setMinPreferred(0x20);
+        pAdvertising->setMaxPreferred(0x20);
+      #endif
+
+      char mbuf[18];
+      snprintf(mbuf, sizeof(mbuf), "%02X:%02X:%02X:%02X:%02X:%02X",
+               macAddr[0], macAddr[1], macAddr[2], macAddr[3], macAddr[4], macAddr[5]);
+      buro_ble_last_mac = String(mbuf);
+
+      pAdvertising->start();
+      delay(22);
+      pAdvertising->stop();
+      pAdvertising = nullptr;
+      pBLEScan = nullptr;
+      NimBLEDevice::deinit(true);
+      this->ble_initialized = false;
+      packets_sent = packets_sent + 1;
+      return;
+    }
+    #endif
     uint32_t now_time = millis();
     uint8_t macAddr[6];
     generateRandomMac(macAddr);
@@ -7125,7 +7559,10 @@ void WiFiScan::RunBeaconScan(uint8_t scan_mode, uint16_t color) {
   
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_WHITE, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (scan_mode == WIFI_SCAN_AP)
+        drawBuroScanHeader("BEACON SNIFF", "Listening beacons...");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       if (scan_mode == WIFI_SCAN_AP)
         display_obj.tft.drawCentreString(text_table4[38],SCREEN_WIDTH / 2,16,2);
@@ -7151,6 +7588,8 @@ void WiFiScan::RunBeaconScan(uint8_t scan_mode, uint16_t color) {
 
   if (scan_mode != WIFI_SCAN_WAR_DRIVE) {
   
+    esp_netif_init();
+    esp_event_loop_create_default();
     esp_wifi_init(&cfg2);
     #ifdef HAS_IDF_3
       esp_wifi_set_country(&country);
@@ -7177,7 +7616,22 @@ void WiFiScan::RunRawScan(uint8_t scan_mode, uint16_t color) {
   
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_WHITE, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (scan_mode == WIFI_SCAN_RAW_CAPTURE) {
+        this->mgmt_frames = 0;
+        this->data_frames = 0;
+        this->beacon_frames = 0;
+        this->req_frames = 0;
+        this->resp_frames = 0;
+        this->deauth_frames = 0;
+        this->eapol_frames = 0;
+        this->min_rssi = 0;
+        this->max_rssi = -128;
+        drawBuroScanHeader("RAW CAPTURE", nullptr);
+      } else {
+        drawBuroScanHeader("FOX HUNT", nullptr);
+      }
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       if (scan_mode != WIFI_SCAN_SIG_STREN) {
         display_obj.tft.setTextColor(TFT_BLACK, color);
@@ -7206,6 +7660,8 @@ void WiFiScan::RunRawScan(uint8_t scan_mode, uint16_t color) {
     #endif
   #endif
   
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -7224,7 +7680,9 @@ void WiFiScan::RunDeauthScan(uint8_t scan_mode, uint16_t color) {
   
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_BLACK, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      drawBuroScanHeader("DEAUTH SNIFF", "Wait Deauth/Disassoc");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       display_obj.tft.drawCentreString(text_table4[39],SCREEN_WIDTH / 2,16,2);
     #endif
@@ -7235,6 +7693,8 @@ void WiFiScan::RunDeauthScan(uint8_t scan_mode, uint16_t color) {
     display_obj.tftDrawChanHopButton(false, settings_obj.loadSetting<bool>("ChanHop"));
   #endif
   
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -7257,7 +7717,15 @@ void WiFiScan::RunSAEScan(uint8_t scan_mode, uint16_t color) {
   
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_BLACK, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (scan_mode == WIFI_SCAN_SAE_COMMIT)
+        drawBuroScanHeader("SAE COMMIT", "Wait WPA3 SAE...");
+      else {
+        buro_attack_ui_drawn = false;
+        buro_attack_started_ms = millis();
+        attack_status_title = "SAE Commit";
+      }
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       display_obj.tft.drawCentreString(F("SAE Commit"),SCREEN_WIDTH / 2,16,2);
     #endif
@@ -7267,6 +7735,8 @@ void WiFiScan::RunSAEScan(uint8_t scan_mode, uint16_t color) {
   if (scan_mode == WIFI_ATTACK_SAE_COMMIT)
     this->initMbedtls();
 
+  esp_netif_init();
+  esp_event_loop_create_default();
   if (scan_mode != WIFI_ATTACK_SAE_COMMIT)
     esp_wifi_init(&cfg2);
   else
@@ -7343,7 +7813,14 @@ void WiFiScan::RunProbeScan(uint8_t scan_mode, uint16_t color) {
   
   #ifdef HAS_SCREEN
     this->setupScanDisplayArea(TFT_BLACK, color);
-    #ifdef HAS_FULL_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (scan_mode == WIFI_SCAN_PROBE)
+        drawBuroScanHeader("PROBE SNIFF", "Listening probes...");
+      else if (scan_mode == WIFI_SCAN_DETECT_FOLLOW)
+        drawBuroScanHeader("MAC MONITOR", nullptr);
+      else
+        drawBuroScanHeader("FLOCK SNIFF", "Listening Flock...");
+    #elif defined(HAS_FULL_SCREEN)
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       if (scan_mode == WIFI_SCAN_PROBE)
         display_obj.tft.drawCentreString(text_table4[40],SCREEN_WIDTH / 2,16,2);
@@ -7367,6 +7844,8 @@ void WiFiScan::RunProbeScan(uint8_t scan_mode, uint16_t color) {
     //}
   #endif
   
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -7375,8 +7854,8 @@ void WiFiScan::RunProbeScan(uint8_t scan_mode, uint16_t color) {
   if (scan_mode != BT_SCAN_FLOCK)
     this->setWiFiMode(WIFI_MODE_NULL, beaconSnifferCallback);
   else {
-    this->throwThatShitInACircle();
     this->setWiFiMode(WIFI_MODE_AP, beaconSnifferCallback);
+    this->throwThatShitInACircle();
   }
   this->changeChannel(this->set_channel);
   this->wifi_initialized = true;
@@ -7403,6 +7882,20 @@ void WiFiScan::RunFindMyLive(uint8_t scan_mode, uint16_t color) {
 
 void WiFiScan::RunSourApple(uint8_t scan_mode, uint16_t color) {
   #ifdef HAS_BT
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      packets_sent = 0;
+      buro_ble_spam_ms = 0;
+      buro_ble_last_mac = "";
+      attack_status_title = (scan_mode == BT_ATTACK_SOUR_APPLE) ? "Sour Apple" : "Apple Juice";
+      attack_status_ms = 0;
+      attack_status_last_count = 0;
+      attack_status_last_ms = millis();
+      buro_attack_ui_drawn = false;
+      buro_attack_started_ms = millis();
+      this->setupScanDisplayArea(TFT_BLACK, color);
+      this->setLEDMode(MODE_SNIFF);
+      return;
+    #endif
     NimBLEDevice::init("");
 
     #ifdef HAS_NIMBLE_2
@@ -7435,7 +7928,23 @@ void WiFiScan::RunSwiftpairSpam(uint8_t scan_mode, uint16_t color) {
   #ifdef HAS_BT
     #ifdef HAS_SCREEN
       this->setupScanDisplayArea(TFT_BLACK, color);
-      #ifdef HAS_FULL_SCREEN
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        packets_sent = 0;
+        buro_ble_spam_step = 0;
+        buro_ble_spam_ms = 0;
+        buro_ble_last_mac = "";
+        attack_status_title =
+          (scan_mode == BT_ATTACK_SWIFTPAIR_SPAM) ? "Swiftpair Spam" :
+          (scan_mode == BT_ATTACK_SPAM_ALL) ? "BLE Spam All" :
+          (scan_mode == BT_ATTACK_SAMSUNG_SPAM) ? "Samsung Spam" :
+          (scan_mode == BT_ATTACK_GOOGLE_SPAM) ? "Google Spam" :
+          (scan_mode == BT_ATTACK_FLIPPER_SPAM) ? "Flipper Spam" : "Spoof AirTag";
+        attack_status_ms = 0;
+        attack_status_last_count = 0;
+        attack_status_last_ms = millis();
+        buro_attack_ui_drawn = false;
+        buro_attack_started_ms = millis();
+      #elif defined(HAS_FULL_SCREEN)
         display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
         if (scan_mode == BT_ATTACK_SWIFTPAIR_SPAM)
           display_obj.tft.drawCentreString("Swiftpair Spam",SCREEN_WIDTH / 2,16,2);
@@ -7498,7 +8007,18 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
 
       #ifdef HAS_SCREEN
         this->setupScanDisplayArea(TFT_BLACK, color);
-        #ifdef HAS_FULL_SCREEN
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          const char* bt_hdr =
+            (scan_mode == BT_SCAN_ALL) ? "BLE SNIFF ALL" :
+            (scan_mode == BT_SCAN_IBEACON) ? "IBEACON SNIFF" :
+            (scan_mode == BT_SCAN_FOX_HUNT) ? "BT FOX HUNT" :
+            (scan_mode == BT_SCAN_AIRTAG) ? "FINDMY SNIFF" :
+            (scan_mode == BT_SCAN_AIRTAG_MON) ? "FINDMY MONITOR" :
+            (scan_mode == BT_SCAN_FLIPPER) ? "FLIPPER SNIFF" :
+            (scan_mode == BT_SCAN_FLOCK) ? "FLOCK SNIFF" :
+            (scan_mode == BT_SCAN_RAYBAN) ? "META DETECT" : "BLE SCAN";
+          drawBuroScanHeader(bt_hdr, (scan_mode == BT_SCAN_FOX_HUNT) ? "Locking target..." : "Scanning BLE...");
+        #elif defined(HAS_FULL_SCREEN)
           display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
           if (scan_mode == BT_SCAN_ALL)
             display_obj.tft.drawCentreString(text_table4[41],SCREEN_WIDTH / 2,16,2);
@@ -7563,16 +8083,20 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
     }
     else if (scan_mode == BT_SCAN_SKIMMERS) {
       #ifdef HAS_SCREEN
-        display_obj.TOP_FIXED_AREA_2 = 160;
+        display_obj.TOP_FIXED_AREA_2 = 48;
         display_obj.tteBar = true;
-        display_obj.tft.fillRect(0, 16, TFT_WIDTH, TFT_HEIGHT - 16, TFT_DARKGREY);
         display_obj.tft.setTextWrap(false);
-        display_obj.tft.setTextColor(TFT_BLACK, color);
-        display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
-        display_obj.tft.drawCentreString(text_table4[42],SCREEN_WIDTH / 2,16,2);
-        display_obj.twoPartDisplay(text_table4[43]);
-        display_obj.tft.setTextColor(TFT_BLACK, TFT_DARKGREY);
-		display_obj.tft.setFreeFont(NULL);
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          drawBuroScanHeader("SKIMMERS SCAN", "HC-03 / HC-05 / HC-06");
+        #else
+          display_obj.tft.fillRect(0, 16, TFT_WIDTH, TFT_HEIGHT - 16, TFT_DARKGREY);
+          display_obj.tft.setTextColor(TFT_BLACK, color);
+          display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
+          display_obj.tft.drawCentreString(text_table4[42],SCREEN_WIDTH / 2,16,2);
+          display_obj.twoPartDisplay(text_table4[43]);
+          display_obj.tft.setTextColor(TFT_BLACK, TFT_DARKGREY);
+          display_obj.tft.setFreeFont(NULL);
+        #endif
       #endif
       #ifndef HAS_NIMBLE_2
         pBLEScan->setAdvertisedDeviceCallbacks(&bluetoothScanCallbacks, false);
@@ -7583,7 +8107,9 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
     else if (scan_mode == BT_SCAN_ANALYZER) {
       #ifdef HAS_SCREEN
         this->setupScanDisplayArea(TFT_BLACK, color);
-        #ifdef HAS_FULL_SCREEN
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          drawBuroScanHeader("BLE ANALYZER", "BLE Beacons/100ms");
+        #elif defined(HAS_FULL_SCREEN)
           display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
           display_obj.tft.drawCentreString("Bluetooth Analyzer", SCREEN_WIDTH / 2, 16, 2);
           #ifdef HAS_ILI9341
@@ -7615,15 +8141,24 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
     if ((scan_mode == BT_SCAN_RAYBAN) ||
         (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
         (scan_mode == BT_SCAN_ANALYZER) ||
+        (scan_mode == BT_SCAN_FOX_HUNT) ||
         (scan_mode == BT_SCAN_FLOCK) ||
         (scan_mode == BT_SCAN_SIMPLE) ||
         (scan_mode == BT_SCAN_SIMPLE_TWO))
       pBLEScan->setDuplicateFilter(false);
     if ((scan_mode != WIFI_SCAN_WAR_DRIVE) &&
         (scan_mode != WIFI_SCAN_DETECT_FOLLOW)) {
-      pBLEScan->start(0, scanCompleteCB, false);
+      #ifdef HAS_NIMBLE_2
+        pBLEScan->start(0, false, false);
+      #else
+        pBLEScan->start(0, scanCompleteCB, false);
+      #endif
+      this->ble_scanning = true;
     }
     this->ble_initialized = true;
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      buro_analyzer_clear_ms = millis();
+    #endif
 
     this->setLEDMode(MODE_SNIFF);
 
@@ -7759,7 +8294,9 @@ void WiFiScan::apSnifferCallbackFull(void* buf, wifi_promiscuous_pkt_type_t type
 
   if (type == WIFI_PKT_MGMT)
   {
+    if (len < 4) return;
     len -= 4;
+    if (len < 24) return;
 
     if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_AP_STA) &&
         (snifferPacket->payload[0] == 0xC0) && (len >= 26)) {
@@ -7807,7 +8344,7 @@ void WiFiScan::apSnifferCallbackFull(void* buf, wifi_promiscuous_pkt_type_t type
     }
 
     // We got an AP. Check if in list and add if not
-    if ((snifferPacket->payload[0] == 0x80) && (buf == 0))
+    if ((snifferPacket->payload[0] == 0x80) && (len >= 38))
     {
       // Get security info
       uint8_t security_type = wifi_scan_obj.getSecurityType(snifferPacket->payload, len);
@@ -7852,10 +8389,12 @@ void WiFiScan::apSnifferCallbackFull(void* buf, wifi_promiscuous_pkt_type_t type
         #endif
 
         Serial.print(F(" ESSID: "));
-        if (snifferPacket->payload[37] <= 0)
+        const int max_ssid_room = (len > 38) ? min(32, len - 38) : 0;
+        const int ap_ssid_len = min((int)snifferPacket->payload[37], max_ssid_room);
+        if (ap_ssid_len <= 0)
           display_string.concat(screenMac(addr));
         else {
-          for (int i = 0; i < snifferPacket->payload[37]; i++)
+          for (int i = 0; i < ap_ssid_len; i++)
           {
             Serial.print((char)snifferPacket->payload[i + 38]);
             essid.concat((char)snifferPacket->payload[i + 38]);
@@ -7874,7 +8413,7 @@ void WiFiScan::apSnifferCallbackFull(void* buf, wifi_promiscuous_pkt_type_t type
         Serial.print(F(" "));
 
         #ifdef HAS_SCREEN
-          if (!recon_obj.suppressScanUi())
+          if (!recon_obj.suppressScanUi() && (buf == 0))
             display_obj.queueLine(display_string);
         #endif
         
@@ -8289,18 +8828,21 @@ void WiFiScan::processPwnagotchiBeacon(const uint8_t* frame, int length) {
   if (jsonCapacity > ESP.getFreeHeap())
     return;
 
-  StaticJsonDocument<2048> doc;
+  StaticJsonDocument<1024> doc;
   DeserializationError error = deserializeJson(doc, jsonString);
 
   if (error)
     return;
 
   if (doc.containsKey("name") && doc.containsKey("pwnd_tot")) {
-    const char* name = doc["name"];
-    const char* ver = doc["version"];
+    const char* name = doc["name"] | "pwn";
+    const char* ver = doc["version"] | "?";
     int pwnd_tot = doc["pwnd_tot"];
     bool deauth = doc["policy"]["deauth"];
     int uptime = doc["uptime"];
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      this->buro_scan_rx_count++;
+    #endif
 
     Serial.print(F("Name: "));
     Serial.println(name);
@@ -8308,16 +8850,21 @@ void WiFiScan::processPwnagotchiBeacon(const uint8_t* frame, int length) {
     Serial.println(pwnd_tot);
 
     #ifdef HAS_SCREEN
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        display_obj.queueLine(String("PWN: ") + screenIdentifier(name));
+        display_obj.queueLine("Pwnd:" + String(pwnd_tot) + " Up:" + String(uptime));
+        display_obj.queueLine(String("Ver:") + ver + (deauth ? " DEAUTH" : ""));
+      #else
+        display_obj.queueLine(String("Name: ") + screenIdentifier(name) + ",                 ");
+        display_obj.queueLine("      Pwnd: " + String(pwnd_tot) + ",             ");
+        display_obj.queueLine("    Uptime: " + String(uptime) + ",               ");
+        if (deauth)
+          display_obj.queueLine("    Deauth: true,                       ");
+        else
+          display_obj.queueLine("    Deauth: false,                      ");
 
-      display_obj.queueLine(String("Name: ") + screenIdentifier(name) + ",                 ");
-      display_obj.queueLine("      Pwnd: " + String(pwnd_tot) + ",             ");
-      display_obj.queueLine("    Uptime: " + String(uptime) + ",               ");
-      if (deauth)
-        display_obj.queueLine("    Deauth: true,                       ");
-      else
-        display_obj.queueLine("    Deauth: false,                      ");
-
-      display_obj.queueLine(String("       Ver: ") + ver + "                   ");
+        display_obj.queueLine(String("       Ver: ") + ver + "                   ");
+      #endif
     #endif
   } 
 }
@@ -8408,17 +8955,16 @@ void WiFiScan::pineScanSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t ty
   String essid = "";
 
   if (type == WIFI_PKT_MGMT) {
+    if (len < 4) return;
     len -= 4;
+    if (len < 24) return;
     const wifi_ieee80211_packet_t *ipkt = (wifi_ieee80211_packet_t *)snifferPacket->payload;
     const WifiMgmtHdr *hdr = &ipkt->hdr;
   
-    #ifdef HAS_SCREEN
-      int buff = display_obj.display_buffer->size();
-    #else
-      int buff = 0;
-    #endif
-    
-    if ((snifferPacket->payload[0] == 0x80) && (buff == 0)) {
+    if (snifferPacket->payload[0] == 0x80 && len >= 38) {
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        wifi_scan_obj.buro_scan_rx_count++;
+      #endif
       buffer_obj.append(snifferPacket, len); // Capture all beacons
       
       // Extract MAC address for Pineapple detection
@@ -8709,47 +9255,55 @@ void WiFiScan::pineScanSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t ty
             display_obj.queueLine(display_string);
             
           #elif defined(HAS_MINI_SCREEN)
-            // Add MAC and channel
-            display_string.concat("MAC: " + screenMac(String(addr)));
-            display_string.concat(" CH: " + String(ap_channel));
+            if (display_obj.display_buffer->size() < DISPLAY_BUFFER_LIMIT - 4) {
+              #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+                display_obj.queueLine(String(RED_KEY) + "PINE! CH" + String(ap_channel) + " " + String(snifferPacket->rx_ctrl.rssi));
+                display_obj.queueLine("MAC " + screenMac(String(addr)).substring(6));
+                display_obj.queueLine(detection + " " + screenName(essid).substring(0, 10));
+              #else
+                // Add MAC and channel
+                display_string.concat("MAC: " + screenMac(String(addr)));
+                display_string.concat(" CH: " + String(ap_channel));
 
-            int temp_len = display_string.length();
-            for (int i = 0; i < 40 - temp_len; i++) {
-              display_string.concat(" ");
+                int temp_len = display_string.length();
+                for (int i = 0; i < 40 - temp_len; i++) {
+                  display_string.concat(" ");
+                }
+                
+                display_obj.queueLine(display_string);
+
+                // Add RSSI and Detection method
+                display_string = "";
+                display_string.concat("RSSI: " + String(snifferPacket->rx_ctrl.rssi));
+                display_string.concat(" DET: " + detection);
+
+                temp_len = display_string.length();
+                for (int i = 0; i < 40 - temp_len; i++) {
+                  display_string.concat(" ");
+                }
+
+                display_obj.queueLine(display_string);
+
+                // Add SSID
+                display_string = "";
+                display_string.concat("SSID: " + screenName(essid));
+
+                temp_len = display_string.length();
+                for (int i = 0; i < 40 - temp_len; i++) {
+                  display_string.concat(" ");
+                }
+
+                display_obj.queueLine(display_string);
+
+                // Add delin
+                display_string = "";
+                for (int i = 0; i < 60; i++) {
+                  display_string.concat("-");
+                }
+
+                display_obj.queueLine(display_string);
+              #endif
             }
-            
-            display_obj.queueLine(display_string);
-
-            // Add RSSI and Detection method
-            display_string = "";
-            display_string.concat("RSSI: " + String(snifferPacket->rx_ctrl.rssi));
-            display_string.concat(" DET: " + detection);
-
-            temp_len = display_string.length();
-            for (int i = 0; i < 40 - temp_len; i++) {
-              display_string.concat(" ");
-            }
-
-            display_obj.queueLine(display_string);
-
-            // Add SSID
-            display_string = "";
-            display_string.concat("SSID: " + screenName(essid));
-
-            temp_len = display_string.length();
-            for (int i = 0; i < 40 - temp_len; i++) {
-              display_string.concat(" ");
-            }
-
-            display_obj.queueLine(display_string);
-
-            // Add delin
-            display_string = "";
-            for (int i = 0; i < 60; i++) {
-              display_string.concat("-");
-            }
-
-            display_obj.queueLine(display_string);
           #endif
         }
       }
@@ -8767,17 +9321,16 @@ void WiFiScan::multiSSIDSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t t
   String essid = "";
 
   if (type == WIFI_PKT_MGMT) {
+    if (len < 4) return;
     len -= 4;
+    if (len < 24) return;
     const wifi_ieee80211_packet_t *ipkt = (wifi_ieee80211_packet_t *)snifferPacket->payload;
     const WifiMgmtHdr *hdr = &ipkt->hdr;
   
-    #ifdef HAS_SCREEN
-      int buff = display_obj.display_buffer->size();
-    #else
-      int buff = 0;
-    #endif
-    
-    if ((snifferPacket->payload[0] == 0x80) && (buff == 0)) {
+    if (snifferPacket->payload[0] == 0x80 && len >= 38) {
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        wifi_scan_obj.buro_scan_rx_count++;
+      #endif
       buffer_obj.append(snifferPacket, len); // Capture all beacons
       
       // Extract MAC address
@@ -8794,9 +9347,11 @@ void WiFiScan::multiSSIDSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t t
       
       // Process SSID and compute hash
       uint16_t ssid_hash = 0;
-      if (snifferPacket->payload[37] > 0) {
+      const int max_mssid = (len > 38) ? min(32, len - 38) : 0;
+      const int mssid_len = min((int)snifferPacket->payload[37], max_mssid);
+      if (mssid_len > 0) {
         // Compute Whole SSID hash directly from payload
-        for (int i = 0; i < (int)snifferPacket->payload[37]; i++) {
+        for (int i = 0; i < mssid_len; i++) {
           char c = snifferPacket->payload[i + 38];
           ssid_hash = ((ssid_hash << 5) + ssid_hash) + c;
         }
@@ -8975,7 +9530,14 @@ void WiFiScan::multiSSIDSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t t
         }
         
         #ifdef HAS_SCREEN
-          display_obj.queueLine(display_string);
+          if (display_obj.display_buffer->size() < DISPLAY_BUFFER_LIMIT - 2) {
+            #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+              display_obj.queueLine(String(CYAN_KEY) + "MULTI x" + String(new_confirmed.ssid_count) + " CH" + String(ap_channel));
+              display_obj.queueLine(screenMac(String(addr)).substring(6) + " " + screenName(essid).substring(0, 11));
+            #else
+              display_obj.queueLine(display_string);
+            #endif
+          }
         #endif
       }
     }
@@ -8998,6 +9560,7 @@ void WiFiScan::saeAttackLoop(uint32_t currentTime) {
   }
 
   #ifdef HAS_SCREEN
+  #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
     if (currentTime - this->last_ui_update >= 1000) {
       this->last_ui_update = millis();
 
@@ -9040,6 +9603,7 @@ void WiFiScan::saeAttackLoop(uint32_t currentTime) {
         display_obj.tft.print(F("ACT: NOT SET"));
 
     }
+  #endif
   #endif
 }
 
@@ -9204,6 +9768,7 @@ bool WiFiScan::getSAEACT(const uint8_t *frame, size_t frame_len, uint16_t &group
         current_act = (uint8_t *)malloc(act_len_out);
         if (current_act) {
           memcpy(current_act, act_index, act_len_out);
+          wifi_scan_obj.current_act_len = act_len_out;
         }
       }
     }
@@ -9294,7 +9859,9 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
       (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP) ||
       (wifi_scan_obj.currentScanMode == WIFI_SCAN_PWN)) {
     if (type == WIFI_PKT_MGMT) {
+      if (len < 4) return;
       len -= 4;
+      if (len < 24) return;
       const wifi_ieee80211_packet_t *ipkt = (wifi_ieee80211_packet_t *)snifferPacket->payload;
 
 
@@ -9316,10 +9883,16 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
         }
 
         if (wifi_scan_obj.currentScanMode == WIFI_SCAN_PWN) {
+          #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+            wifi_scan_obj.buro_scan_rx_count++;
+          #endif
           buffer_obj.append(snifferPacket, len);
           return;
         }
         else if (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP) {
+          #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+            wifi_scan_obj.buro_scan_rx_count++;
+          #endif
           delay(random(0, 10));
           Serial.print(snifferPacket->rx_ctrl.rssi);
           Serial.print(F(" Ch: "));
@@ -9335,11 +9908,13 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
             display_string.concat(snifferPacket->rx_ctrl.channel);
             display_string.concat(" ");
           #endif
-          if (snifferPacket->payload[37] <= 0)
+          const int max_bcn_ssid = (len > 38) ? min(32, len - 38) : 0;
+          const int bcn_ssid_len = min((int)snifferPacket->payload[37], max_bcn_ssid);
+          if (bcn_ssid_len <= 0)
             display_string.concat(screenMac(addr));
           else {
             String display_essid;
-            for (int i = 0; i < snifferPacket->payload[37]; i++)
+            for (int i = 0; i < bcn_ssid_len; i++)
             {
               Serial.print((char)snifferPacket->payload[i + 38]);
               display_essid.concat((char)snifferPacket->payload[i + 38]);
@@ -9382,13 +9957,18 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
           display_string.concat(screenMac(addr));
           Serial.print(F(" Requesting: "));
           display_string.concat(" -> ");
-          for (int i = 0; i < snifferPacket->payload[25]; i++)
+          const int max_prb_ssid = (len > 26) ? min(32, len - 26) : 0;
+          const int prb_ssid_len = min((int)snifferPacket->payload[25], max_prb_ssid);
+          for (int i = 0; i < prb_ssid_len; i++)
           {
             Serial.print((char)snifferPacket->payload[26 + i]);
             probe_req_essid.concat((char)snifferPacket->payload[26 + i]);
           }
 
           probe_req_essid = wifi_scan_obj.checkEmptyProbe(probe_req_essid);
+          #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+            wifi_scan_obj.buro_scan_rx_count++;
+          #endif
 
           display_string.concat(screenName(probe_req_essid));
 
@@ -9433,6 +10013,7 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
   else if (wifi_scan_obj.currentScanMode == WIFI_SCAN_RAW_CAPTURE) {
     if (type == WIFI_PKT_MGMT)
     {
+      if (len < 4) return;
       len -= 4;
       wifi_scan_obj.mgmt_frames++;
 
@@ -9445,8 +10026,6 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
         wifi_scan_obj.beacon_frames++;
       else if (snifferPacket->payload[0] == 0xC0) // Deauth
         wifi_scan_obj.deauth_frames++;
-      else if (((snifferPacket->payload[30] == 0x88 && snifferPacket->payload[31] == 0x8e) || ( snifferPacket->payload[32] == 0x88 && snifferPacket->payload[33] == 0x8e))) // eapol
-        wifi_scan_obj.eapol_frames++;
 
       // Get min/max rssi
       if (snifferPacket->rx_ctrl.rssi < wifi_scan_obj.min_rssi)
@@ -9457,6 +10036,9 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
     }
     else {
       wifi_scan_obj.data_frames++;
+      if (len >= 34 && ((snifferPacket->payload[30] == 0x88 && snifferPacket->payload[31] == 0x8e) ||
+                        (snifferPacket->payload[32] == 0x88 && snifferPacket->payload[33] == 0x8e)))
+        wifi_scan_obj.eapol_frames++;
     }
     buffer_obj.append(snifferPacket, len);
   }
@@ -9569,6 +10151,9 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
 
       if (wifi_scan_obj.getSAEACT(snifferPacket->payload, len, group, act_len)) {
         wifi_scan_obj.mgmt_frames++;
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          wifi_scan_obj.buro_scan_rx_count++;
+        #endif
         if (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SAE_COMMIT) {
           #ifdef HAS_SCREEN
             display_string.concat(WHITE_KEY);
@@ -9609,8 +10194,11 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
     }
   }
   else if (wifi_scan_obj.currentScanMode == WIFI_SCAN_DEAUTH) {
-    if (type == WIFI_PKT_MGMT) {
+    if (type == WIFI_PKT_MGMT && len >= 28) {
       if ((snifferPacket->payload[0] == 0xA0 || snifferPacket->payload[0] == 0xC0 )) {
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          wifi_scan_obj.buro_scan_rx_count++;
+        #endif
         Serial.print(snifferPacket->rx_ctrl.rssi);
         Serial.print(F(" Ch: "));
         Serial.print((String)snifferPacket->rx_ctrl.channel + " ");
@@ -9628,7 +10216,8 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
           display_string.concat(" > ");
           display_string.concat(screenMac(macToString(dst_addr)));
 
-          for (int i = 0; i < 19 - snifferPacket->payload[37]; i++)
+          const int pad_len = (display_string.length() < 40) ? (40 - display_string.length()) : 0;
+          for (int i = 0; i < pad_len; i++)
           {
             display_string.concat(" ");
           }
@@ -9695,18 +10284,21 @@ void WiFiScan::broadcastCustomBeacon(uint32_t current_time, AccessPoint custom_s
     set_channel = dual_band_channels[random(0, DUAL_BAND_CHANNELS)];
   #endif
   if (scan_mode == WIFI_ATTACK_CSA) {
-    set_channel = custom_ssid.channel;
-    while (target_channel == custom_ssid.channel) {
+    set_channel = custom_ssid.channel > 0 ? custom_ssid.channel : 1;
+    while (target_channel == set_channel) {
       #ifndef HAS_DUAL_BAND
         target_channel = random(1,15);
       #else
         target_channel = dual_band_channels[random(0, DUAL_BAND_CHANNELS)];
       #endif
     }
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      this->buro_csa_target_ch = target_channel;
+    #endif
   } else if (scan_mode == WIFI_ATTACK_QUIET) {
-    set_channel = custom_ssid.channel;
+    set_channel = custom_ssid.channel > 0 ? custom_ssid.channel : 1;
   } else if (scan_mode == WIFI_ATTACK_AP_SPAM) {
-    set_channel = custom_ssid.channel;
+    set_channel = custom_ssid.channel > 0 ? custom_ssid.channel : 1;
   }
 
   this->changeChannel(this->set_channel);
@@ -9716,13 +10308,13 @@ void WiFiScan::broadcastCustomBeacon(uint32_t current_time, AccessPoint custom_s
   uint8_t temp[64]; // big enough for worst case
   if (scan_mode == WIFI_ATTACK_CSA) {
     memcpy(temp, post_csa, sizeof(post_csa));
-    temp[12] = custom_ssid.channel;
+    temp[12] = set_channel;
     temp[16] = target_channel;
     post = temp;
     post_len = sizeof(post_csa);
   } else if (scan_mode == WIFI_ATTACK_QUIET) {
     memcpy(temp, post_quiet, sizeof(post_quiet));
-    temp[12] = custom_ssid.channel;
+    temp[12] = set_channel;
     post = temp;
     post_len = sizeof(post_quiet);
   } else {
@@ -9746,7 +10338,8 @@ void WiFiScan::broadcastCustomBeacon(uint32_t current_time, AccessPoint custom_s
   int frame_len = 37 + post_len + fullLen + 1;
 
   uint8_t temp_frame[frame_len];
-  memcpy(temp_frame, packet, frame_len);
+  memset(temp_frame, 0, frame_len);
+  memcpy(temp_frame, packet, min((size_t)frame_len, sizeof(packet)));
 
   // Set source address based on attack
   if ((scan_mode != WIFI_ATTACK_CSA) &&
@@ -9841,12 +10434,14 @@ void WiFiScan::broadcastCustomBeacon(uint32_t current_time, ssid custom_ssid, bo
   custom_ssid.essid.toCharArray(ESSID, custom_ssid.essid.length() + 1);
 
   int ssidLen = strlen(ESSID);
+  if (ssidLen > 32) ssidLen = 32;
   int fullLen = ssidLen;
 
   int frame_len = 37 + post_len + fullLen + 1;
 
   uint8_t temp_frame[frame_len];
-  memcpy(temp_frame, packet, frame_len);
+  memset(temp_frame, 0, frame_len);
+  memcpy(temp_frame, packet, min((size_t)frame_len, sizeof(packet)));
 
   this->changeChannel(this->set_channel);
   delay(1);  
@@ -10379,11 +10974,12 @@ void WiFiScan::sendAssociationSleep(const char* ESSID, uint8_t bssid[6], int cha
   association_packet[22] = sequence_number & 0xFF;        // Sequence Number LSB
 
   /* SSID tag */
-  association_packet[29] = (uint8_t)strlen((char *)ESSID); // SSID Length
-  memcpy(&association_packet[30], ESSID, strlen((char *)ESSID)); // SSID
+  uint8_t assoc_ssid_len = (uint8_t)min((size_t)strlen((char *)ESSID), (size_t)32);
+  association_packet[29] = assoc_ssid_len; // SSID Length
+  memcpy(&association_packet[30], ESSID, assoc_ssid_len); // SSID
 
   /* Supported Rates tag */
-  uint16_t offset = 30 + strlen((char *)ESSID); // Offset after SSID);
+  uint16_t offset = 30 + assoc_ssid_len; // Offset after SSID
   association_packet[offset++] = 0x01; // Supported Rates tag
   association_packet[offset++] = 0x04; // Length
   association_packet[offset++] = 0x82;  // 1 Mbps
@@ -10476,10 +11072,17 @@ void WiFiScan::sendAssociationSleep(const char* ESSID, uint8_t bssid[6], int cha
 void WiFiScan::sendBadMsgAttack(uint32_t currentTime, bool all) {
   const bool guided_profile = guided_attack_profile;
   if (guided_profile) {
+    uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     for (int i = 0; i < access_points->size(); ++i) {
       AccessPoint access_point = access_points->get(i);
+      if (access_point.attack_scope == ATTACK_AP_SCOPE_BROADCAST) {
+        this->sendEapolBagMsg1(access_point.bssid, access_point.channel,
+                              broadcast_mac, access_point.sec);
+        continue;
+      }
       if (access_point.attack_scope != ATTACK_AP_SCOPE_ALL_STATIONS &&
           access_point.attack_scope != ATTACK_AP_SCOPE_PICK_STATIONS) continue;
+      if (!access_point.stations) continue;
       for (int x = 0; x < access_point.stations->size(); ++x) {
         const int station_index = access_point.stations->get(x);
         if (access_point.attack_scope == ATTACK_AP_SCOPE_ALL_STATIONS ||
@@ -10492,18 +11095,26 @@ void WiFiScan::sendBadMsgAttack(uint32_t currentTime, bool all) {
     return;
   }
   if (!all) {
+    uint16_t tx_sta = 0;
     for (int i = 0; i < access_points->size(); i++) {
       AccessPoint access_point = access_points->get(i);
 
       for (int x = 0; x < access_point.stations->size(); x++) {
         if (stations->get(access_point.stations->get(x)).selected) {
-          //for (int s = 0; s < 20; s++) {
-            this->sendEapolBagMsg1(access_point.bssid,
-                                    access_point.channel,
-                                    stations->get(access_point.stations->get(x)).mac,
-                                    access_point.sec);
-          //}
+          this->sendEapolBagMsg1(access_point.bssid,
+                                  access_point.channel,
+                                  stations->get(access_point.stations->get(x)).mac,
+                                  access_point.sec);
+          tx_sta++;
         }
+      }
+    }
+    if (tx_sta == 0) {
+      uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+      for (int i = 0; i < access_points->size(); i++) {
+        AccessPoint ap = access_points->get(i);
+        if (ap.selected)
+          this->sendEapolBagMsg1(ap.bssid, ap.channel, bcast, ap.sec);
       }
     }
   }
@@ -10527,10 +11138,17 @@ void WiFiScan::sendBadMsgAttack(uint32_t currentTime, bool all) {
 void WiFiScan::sendAssocSleepAttack(uint32_t currentTime, bool all) {
   const bool guided_profile = guided_attack_profile;
   if (guided_profile) {
+    uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     for (int i = 0; i < access_points->size(); ++i) {
       AccessPoint access_point = access_points->get(i);
+      if (access_point.attack_scope == ATTACK_AP_SCOPE_BROADCAST) {
+        this->sendAssociationSleep(access_point.essid.c_str(), access_point.bssid,
+                                   access_point.channel, broadcast_mac);
+        continue;
+      }
       if (access_point.attack_scope != ATTACK_AP_SCOPE_ALL_STATIONS &&
           access_point.attack_scope != ATTACK_AP_SCOPE_PICK_STATIONS) continue;
+      if (!access_point.stations) continue;
       for (int x = 0; x < access_point.stations->size(); ++x) {
         const int station_index = access_point.stations->get(x);
         if (access_point.attack_scope == ATTACK_AP_SCOPE_ALL_STATIONS ||
@@ -10543,6 +11161,7 @@ void WiFiScan::sendAssocSleepAttack(uint32_t currentTime, bool all) {
     return;
   }
   if (!all) {
+    uint16_t tx_sta = 0;
     for (int i = 0; i < access_points->size(); i++) {
       AccessPoint access_point = access_points->get(i);
       for (int x = 0; x < access_point.stations->size(); x++) {
@@ -10550,7 +11169,16 @@ void WiFiScan::sendAssocSleepAttack(uint32_t currentTime, bool all) {
           this->sendAssociationSleep(access_point.essid.c_str(), access_point.bssid,
                                   access_point.channel,
                                   stations->get(access_point.stations->get(x)).mac);
+          tx_sta++;
         }
+      }
+    }
+    if (tx_sta == 0) {
+      uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+      for (int i = 0; i < access_points->size(); i++) {
+        AccessPoint ap = access_points->get(i);
+        if (ap.selected)
+          this->sendAssociationSleep(ap.essid.c_str(), ap.bssid, ap.channel, bcast);
       }
     }
   }
@@ -10598,23 +11226,20 @@ void WiFiScan::wifiSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) 
       const wifi_ieee80211_packet_t *ipkt = (wifi_ieee80211_packet_t *)snifferPacket->payload;
       const WifiMgmtHdr *hdr = &ipkt->hdr;
 
+      // Frame-type counters feed the packet monitor graphs on every board,
+      // not just the touch layouts that used to own them.
+      if (snifferPacket->payload[0] == 0x80)
+        num_beacon++;
+      else if ((snifferPacket->payload[0] == 0xA0 || snifferPacket->payload[0] == 0xC0))
+        num_deauth++;
+      else if (snifferPacket->payload[0] == 0x40)
+        num_probe++;
+
       // If we dont the buffer size is not 0, don't write or else we get CORRUPT_HEAP
       #ifdef HAS_SCREEN
-        #if defined(HAS_ILI9341) || (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
-            defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) // GCOVR_EXCL_LINE
-          if (snifferPacket->payload[0] == 0x80) // GCOVR_EXCL_LINE -- requires live WiFi capture.
-          {
-            num_beacon++; // GCOVR_EXCL_LINE
-          }
-          else if ((snifferPacket->payload[0] == 0xA0 || snifferPacket->payload[0] == 0xC0 )) // GCOVR_EXCL_LINE
-          {
-            num_deauth++; // GCOVR_EXCL_LINE
-          }
-          else if (snifferPacket->payload[0] == 0x40) // GCOVR_EXCL_LINE
-          {
-            num_probe++; // GCOVR_EXCL_LINE
-          }
-        #else
+        #if !defined(HAS_ILI9341) && !(defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) && \
+            !defined(MARAUDER_CARDPUTER) && !defined(MARAUDER_CARDPUTER_ADV) && \
+            !defined(MARAUDER_CUSTOM_S3_OVERRIDE) // GCOVR_EXCL_LINE
           if (snifferPacket->payload[0] == 0x80)
             display_string.concat(";grn;");
           else if ((snifferPacket->payload[0] == 0xA0 || snifferPacket->payload[0] == 0xC0 ))
@@ -10629,7 +11254,8 @@ void WiFiScan::wifiSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) 
     else {
       #ifdef HAS_SCREEN
         #if !defined(HAS_ILI9341) && !(defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) && \
-            !defined(MARAUDER_CARDPUTER) && !defined(MARAUDER_CARDPUTER_ADV) // GCOVR_EXCL_LINE
+            !defined(MARAUDER_CARDPUTER) && !defined(MARAUDER_CARDPUTER_ADV) && \
+            !defined(MARAUDER_CUSTOM_S3_OVERRIDE) // GCOVR_EXCL_LINE
           display_string.concat(";wht;");
         #endif
       #endif
@@ -10650,7 +11276,8 @@ void WiFiScan::wifiSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) 
         
       #ifdef SCREEN_BUFFER
         #if !defined(HAS_ILI9341) && !(defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) && \
-            !defined(MARAUDER_CARDPUTER) && !defined(MARAUDER_CARDPUTER_ADV) // GCOVR_EXCL_LINE
+            !defined(MARAUDER_CARDPUTER) && !defined(MARAUDER_CARDPUTER_ADV) && \
+            !defined(MARAUDER_CUSTOM_S3_OVERRIDE) // GCOVR_EXCL_LINE
           if (display_obj.display_buffer->size() >= 10)
             return;
 
@@ -10706,7 +11333,29 @@ void WiFiScan::wifiSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) 
     if (type == WIFI_PKT_MGMT)
         len -= 4;
 
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (type == WIFI_PKT_MGMT) {
+        wifi_scan_obj.mgmt_frames++;
+        if (snifferPacket->payload[0] == 0x80) wifi_scan_obj.beacon_frames++;
+        else if (snifferPacket->payload[0] == 0x40) wifi_scan_obj.req_frames++;
+        else if (snifferPacket->payload[0] == 0xA0 || snifferPacket->payload[0] == 0xC0) wifi_scan_obj.deauth_frames++;
+      } else {
+        wifi_scan_obj.data_frames++;
+      }
+      if (wifi_scan_obj.min_rssi == 0 || snifferPacket->rx_ctrl.rssi < wifi_scan_obj.min_rssi)
+        wifi_scan_obj.min_rssi = snifferPacket->rx_ctrl.rssi;
+      if (snifferPacket->rx_ctrl.rssi > wifi_scan_obj.max_rssi)
+        wifi_scan_obj.max_rssi = snifferPacket->rx_ctrl.rssi;
+    #endif
+
     bool found = false;
+    // BURO's Packet Count screen reports every tracked AP/STA, so the matcher
+    // cannot require the target lists to be pre-selected.
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      constexpr bool kMatchAllTargets = true;
+    #else
+      constexpr bool kMatchAllTargets = false;
+    #endif
     // Get the source addr
     char addr[] = "00:00:00:00:00:00";
     getMAC(addr, snifferPacket->payload, 10);
@@ -10717,7 +11366,7 @@ void WiFiScan::wifiSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) 
     // Check list of APs
     for (int i = 0; i < access_points->size(); i++) {
       AccessPoint access_point = access_points->get(i);
-      if (access_point.selected) {
+      if (kMatchAllTargets || access_point.selected) {
 
         uint8_t src_addr_bytes[6];
         uint8_t dst_addr_bytes[6];
@@ -10769,7 +11418,7 @@ void WiFiScan::wifiSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type) 
     // Check list of Stations
     for (int i = 0; i < stations->size(); i++) {
       Station station = stations->get(i);
-      if (station.selected) {
+      if (kMatchAllTargets || station.selected) {
         uint8_t src_addr_bytes[6];
         uint8_t dst_addr_bytes[6];
         wifi_scan_obj.getMAC(src_addr_bytes, snifferPacket->payload, 10);
@@ -10856,7 +11505,9 @@ void WiFiScan::eapolSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type)
 
   if (type == WIFI_PKT_MGMT)
   {
+    if (len < 4) return;
     len -= 4;
+    if (len < 24) return;
     wifi_scan_obj.mgmt_frames++;
     const wifi_ieee80211_packet_t *ipkt = (wifi_ieee80211_packet_t *)snifferPacket->payload;
     const WifiMgmtHdr *hdr = &ipkt->hdr;
@@ -10991,9 +11642,9 @@ void WiFiScan::eapolSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type)
 
   int eapol_offset = -1;
 
-  if (snifferPacket->payload[30] == 0x88 && snifferPacket->payload[31] == 0x8e)
+  if (len >= 32 && snifferPacket->payload[30] == 0x88 && snifferPacket->payload[31] == 0x8e)
     eapol_offset = 32;
-  else if (snifferPacket->payload[32] == 0x88 && snifferPacket->payload[33] == 0x8e)
+  else if (len >= 34 && snifferPacket->payload[32] == 0x88 && snifferPacket->payload[33] == 0x8e)
     eapol_offset = 34;
 
   if (eapol_offset > 0)
@@ -11139,7 +11790,8 @@ bool WiFiScan::filterActive() {
 
 #ifdef HAS_SCREEN
   #if defined(HAS_ILI9341) || (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
-      defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+      defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+      defined(MARAUDER_CUSTOM_S3_OVERRIDE)
     void WiFiScan::resetPacketMonitorGraph() {
       memset(packet_monitor_beacons, 0, sizeof(packet_monitor_beacons));
       memset(packet_monitor_deauths, 0, sizeof(packet_monitor_deauths));
@@ -11169,7 +11821,8 @@ bool WiFiScan::filterActive() {
     void WiFiScan::drawPacketMonitorGraph(const uint16_t *values, int16_t top,
                                           int16_t bottom, uint16_t color,
                                           const char *label) {
-      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+          defined(MARAUDER_CUSTOM_S3_OVERRIDE)
         const int16_t plot_top = top + 10;
       #else
         const int16_t plot_top = top + 12;
@@ -11204,7 +11857,13 @@ bool WiFiScan::filterActive() {
       display_obj.tft.setTextColor(color, TFT_BLACK);
       display_obj.tft.setTextSize(1);
       display_obj.tft.setCursor(2, top + 2);
-      display_obj.tft.print(label);
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        display_obj.tft.print(label);
+        display_obj.tft.print(":");
+        display_obj.tft.print(values[PACKET_MONITOR_HISTORY_LEN - 1]);
+      #else
+        display_obj.tft.print(label);
+      #endif
 
       const int16_t half_y = bottom - (graph_height / 2);
       display_obj.tft.drawFastHLine(PACKET_MONITOR_GRAPH_LEFT, plot_top,
@@ -11229,7 +11888,8 @@ bool WiFiScan::filterActive() {
     }
 
     void WiFiScan::drawPacketMonitorGraphs() {
-      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+          defined(MARAUDER_CUSTOM_S3_OVERRIDE)
         const int16_t graph_top = 28;
       #else
         const int16_t graph_top = 64;
@@ -11244,13 +11904,31 @@ bool WiFiScan::filterActive() {
     }
 
     void WiFiScan::drawPacketMonitorControls() {
-      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        const BuroTheme& th = buro_hw.theme();
+        display_obj.tft.setFreeFont(NULL);
+        display_obj.tft.setTextSize(1);
+        display_obj.tft.fillRect(0, 0, SCREEN_WIDTH, 28, th.panel);
+        display_obj.tft.drawFastHLine(0, 27, SCREEN_WIDTH, th.secondary);
+        display_obj.tft.setTextColor(th.accent, th.panel);
+        display_obj.tft.drawString("PKT MON", 4, 3, 1);
+        display_obj.tft.setTextColor(th.secondary, th.panel);
+        String ch_s = String("CH:") + set_channel +
+                      (settings_obj.loadSetting<bool>("ChanHop") ? " H" : " F");
+        display_obj.tft.drawRightString(ch_s, SCREEN_WIDTH - 4, 3, 1);
+        display_obj.tft.setTextColor(th.muted, th.panel);
+        display_obj.tft.drawCentreString("U/D:CH R:HOP C:EXIT", SCREEN_WIDTH / 2, 16, 1);
+        return;
+      #endif
+      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+          defined(MARAUDER_CUSTOM_S3_OVERRIDE)
         display_obj.tft.fillRect(0, 0, SCREEN_WIDTH, 28, TFT_BLACK);
       #else
         display_obj.tft.fillRect(0, 0, SCREEN_WIDTH, 64, TFT_BLACK);
       #endif
       display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+          defined(MARAUDER_CUSTOM_S3_OVERRIDE)
         display_obj.tft.drawCentreString(text_table1[45], SCREEN_WIDTH / 2, 0, 1);
       #else
         display_obj.tft.drawCentreString(text_table1[45], SCREEN_WIDTH / 2, 0, 2);
@@ -11260,21 +11938,28 @@ bool WiFiScan::filterActive() {
       display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
       display_obj.tft.drawCentreString(String("CH ") + set_channel,
                                        SCREEN_WIDTH / 2,
-                                       #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+                                       #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+          defined(MARAUDER_CUSTOM_S3_OVERRIDE)
                                          10,
                                        #else
                                          18,
                                        #endif
                                        1);
-      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+      #if defined(MARAUDER_MINI_V3) || defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+          defined(MARAUDER_CUSTOM_S3_OVERRIDE)
         display_obj.tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-        display_obj.tft.drawCentreString("UP/DN CH  L EXIT", SCREEN_WIDTH / 2, 19, 1);
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          display_obj.tft.drawCentreString("U/D:CH  C:EXIT", SCREEN_WIDTH / 2, 19, 1);
+        #else
+          display_obj.tft.drawCentreString("UP/DN CH  L EXIT", SCREEN_WIDTH / 2, 19, 1);
+        #endif
       #endif
     }
   #endif
 
   #if defined(HAS_ILI9341) || (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
-      defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+      defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+      defined(MARAUDER_CUSTOM_S3_OVERRIDE)
   void WiFiScan::packetMonitorMain(uint32_t currentTime) {
     #ifdef HAS_ILI9341
       const int8_t b = this->checkAnalyzerButtons(currentTime);
@@ -11337,7 +12022,8 @@ void WiFiScan::changeChannel(int chan) {
   delay(1);
   #ifdef HAS_SCREEN
     #if defined(HAS_ILI9341) || (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
-        defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) // GCOVR_EXCL_LINE
+        defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+        defined(MARAUDER_CUSTOM_S3_OVERRIDE) // GCOVR_EXCL_LINE
       if (this->currentScanMode == WIFI_PACKET_MONITOR) // GCOVR_EXCL_LINE -- requires a hardware TFT.
         this->drawPacketMonitorControls(); // GCOVR_EXCL_LINE
     #endif // GCOVR_EXCL_LINE
@@ -11546,6 +12232,24 @@ void WiFiScan::signalAnalyzerLoop(uint32_t tick) {
 
 void WiFiScan::drawChannelLine() {
   #ifdef HAS_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      const int16_t y_ch = 58;
+      display_obj.tft.fillRect(0, y_ch, SCREEN_WIDTH, 11, TFT_BLACK);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+      for (int i = 1; i < CHAN_PER_PAGE + 1; i++) {
+        int x_mult = (i * 2) - 1;
+        int x_coord = (SCREEN_WIDTH / (CHAN_PER_PAGE * 2)) * (x_mult - 1);
+        display_obj.tft.setCursor(x_coord, y_ch);
+        #ifndef HAS_DUAL_BAND
+          display_obj.tft.print((String)(i + (CHAN_PER_PAGE * (this->activity_page - 1))));
+        #else
+          display_obj.tft.print((String)this->dual_band_channels[(i + (CHAN_PER_PAGE * (this->activity_page - 1)) - 1)]);
+        #endif
+      }
+      return;
+    #endif
     display_obj.tft.fillRect(0, SCREEN_HEIGHT - GRAPH_VERT_LIM - (CHAR_WIDTH * 2), SCREEN_WIDTH, (CHAR_WIDTH * 2) - 1, TFT_BLACK);
     #ifndef HAS_DUAL_BAND
       for (int i = 1; i < CHAN_PER_PAGE + 1; i++) {
@@ -11712,6 +12416,16 @@ void WiFiScan::channelActivityLoop(uint32_t tick) {
 
 void WiFiScan::displayAnalyzerString(String str) {
   #ifdef HAS_SCREEN
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      const BuroTheme& th = buro_hw.theme();
+      display_obj.tft.fillRect(0, 47, SCREEN_WIDTH, 11, TFT_BLACK);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setCursor(2, 48);
+      display_obj.tft.setTextColor(th.secondary, TFT_BLACK);
+      display_obj.tft.print(str.substring(0, 21));
+      return;
+    #endif
     display_obj.tft.fillRect(0, 
                             TFT_HEIGHT - GRAPH_VERT_LIM - (CHAR_WIDTH * 4), 
                             TFT_WIDTH, 
@@ -11728,12 +12442,18 @@ void WiFiScan::displayAnalyzerString(String str) {
 void WiFiScan::renderRawStats() {
   #ifdef HAS_SCREEN
     uint8_t line_count = 0;
-    display_obj.tft.fillRect(0,
-                            (STATUS_BAR_WIDTH * 2) + 1 + EXT_BUTTON_WIDTH,
-                            TFT_WIDTH,
-                            TFT_HEIGHT - STATUS_BAR_WIDTH + 1,
-                            TFT_BLACK);
-    display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, TFT_BLACK);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setCursor(2, 36);
+    #else
+      display_obj.tft.fillRect(0,
+                              (STATUS_BAR_WIDTH * 2) + 1 + EXT_BUTTON_WIDTH,
+                              TFT_WIDTH,
+                              TFT_HEIGHT - STATUS_BAR_WIDTH + 1,
+                              TFT_BLACK);
+      display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH);
+    #endif
     display_obj.tft.setTextSize(1);
     display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
 
@@ -11749,7 +12469,8 @@ void WiFiScan::renderRawStats() {
     display_obj.tft.println("   Deauth: " + (String)this->deauth_frames);
     display_obj.tft.println("    EAPOL: " + (String)this->eapol_frames);
     if ((this->currentScanMode == WIFI_SCAN_EAPOL) ||
-        (this->currentScanMode == WIFI_SCAN_ACTIVE_EAPOL)) {
+        (this->currentScanMode == WIFI_SCAN_ACTIVE_EAPOL) ||
+        (this->currentScanMode == WIFI_SCAN_ACTIVE_LIST_EAPOL)) {
       display_obj.tft.setTextColor(TFT_MAGENTA, TFT_BLACK);
       display_obj.tft.println("Complete EAPOL: " + (String)this->getCompleteEapol());
       display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -11786,6 +12507,68 @@ void WiFiScan::renderRawStats() {
 
 void WiFiScan::renderPacketRate() {
   uint8_t line_count = 0;
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    #ifdef HAS_SCREEN
+      const BuroTheme& th = buro_hw.theme();
+      TFT_eSPI& tft = display_obj.tft;
+      tft.setFreeFont(NULL);
+      tft.setTextSize(1);
+      tft.setTextWrap(false);
+      tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, th.bg);
+
+      const uint32_t total_pkts = this->mgmt_frames + this->data_frames;
+      tft.fillRect(3, 36, SCREEN_WIDTH - 6, 36, th.panel);
+      tft.drawRoundRect(3, 36, SCREEN_WIDTH - 6, 36, 3, th.secondary);
+      tft.setTextColor(th.ok, th.panel);
+      tft.drawString("TOT:" + String(total_pkts), 8, 40, 1);
+      tft.setTextColor(th.secondary, th.panel);
+      tft.drawRightString("CH:" + String(this->set_channel), SCREEN_WIDTH - 8, 40, 1);
+
+      tft.setTextColor(TFT_WHITE, th.panel);
+      tft.drawString("MGMT:" + String(this->mgmt_frames) + " DATA:" + String(this->data_frames), 8, 51, 1);
+      tft.setTextColor(th.accent, th.panel);
+      tft.drawString("B:" + String(this->beacon_frames) + " P:" + String(this->req_frames) + " D:" + String(this->deauth_frames), 8, 61, 1);
+
+      int16_t y = 76;
+      uint8_t shown = 0;
+      for (int i = 0; i < access_points->size() && shown < 5; i++) {
+        AccessPoint ap = access_points->get(i);
+        if (ap.selected || ap.packets > 0) {
+          tft.setTextColor(ap.selected ? th.accent : TFT_WHITE, th.bg);
+          String row = screenName(ap.essid);
+          if (row.length() > 14) row = row.substring(0, 14);
+          tft.setCursor(4, y);
+          tft.print(row);
+          tft.drawRightString(String(ap.packets), SCREEN_WIDTH - 4, y, 1);
+          y += 12;
+          shown++;
+        }
+      }
+      for (int i = 0; i < stations->size() && shown < 5; i++) {
+        Station sta = stations->get(i);
+        if (sta.selected || sta.packets > 0) {
+          tft.setTextColor(th.secondary, th.bg);
+          tft.setCursor(4, y);
+          tft.print(screenMac(macToString(sta.mac)).substring(6));
+          tft.drawRightString(String(sta.packets), SCREEN_WIDTH - 4, y, 1);
+          y += 12;
+          shown++;
+        }
+      }
+      if (shown == 0) {
+        tft.setTextColor(th.muted, th.bg);
+        tft.drawCentreString(access_points->size() == 0 ? "Tip: Scan APs/STA" : "Waiting AP traffic",
+                             SCREEN_WIDTH / 2, 92, 1);
+        if (this->min_rssi != 0 || this->max_rssi > -128) {
+          tft.setTextColor(TFT_WHITE, th.bg);
+          tft.drawCentreString("RSSI " + String(this->min_rssi) + ".." + String(this->max_rssi),
+                               SCREEN_WIDTH / 2, 108, 1);
+        }
+      }
+      updateBuroScanFooter(millis(), "PKT", total_pkts);
+    #endif
+    return;
+  #endif
   #ifdef HAS_SCREEN
     display_obj.tft.fillRect(0,
                             (STATUS_BAR_WIDTH * 2) + 1 + EXT_BUTTON_WIDTH,
@@ -11795,6 +12578,38 @@ void WiFiScan::renderPacketRate() {
     display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH);
     display_obj.tft.setTextSize(1);
     display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.tft.println("PKT RATE  CH:" + String(this->set_channel));
+      display_obj.tft.println("------------------------");
+    #endif
+  #endif
+
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    // BURO counts every tracked AP/STA; show anything that saw traffic plus
+    // explicitly selected targets (which may still be at zero packets).
+    for (int i = 0; i < access_points->size(); i++) {
+      AccessPoint access_point = access_points->get(i);
+      if (access_point.selected || access_point.packets > 0) {
+        #ifdef HAS_SCREEN
+          display_obj.tft.println(screenName(access_point.essid) + ": " + (String)access_point.packets);
+        #endif
+        Serial.println(access_point.essid + ": " + (String)access_point.packets);
+      }
+    }
+    for (int i = 0; i < stations->size(); i++) {
+      Station station = stations->get(i);
+      if (station.selected || station.packets > 0) {
+        #ifdef HAS_SCREEN
+          display_obj.tft.println(screenMac(macToString(station.mac)) + ": " + (String)station.packets);
+        #endif
+        Serial.println(macToString(station.mac) + ": " + (String)station.packets);
+      }
+    }
+    #ifdef HAS_SCREEN
+      if (display_obj.tft.getCursorY() <= ((STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH))
+        display_obj.tft.println("No packets yet - scan APs first");
+    #endif
+    return;
   #endif
 
   for (int i = 0; i < access_points->size(); i++) {
@@ -11825,7 +12640,8 @@ void WiFiScan::packetRateLoop(uint32_t tick) {
       this->renderPacketRate();
     else if ((this->currentScanMode == WIFI_SCAN_RAW_CAPTURE) ||
             (this->currentScanMode == WIFI_SCAN_EAPOL) ||
-            (this->currentScanMode == WIFI_SCAN_ACTIVE_EAPOL))
+            (this->currentScanMode == WIFI_SCAN_ACTIVE_EAPOL) ||
+            (this->currentScanMode == WIFI_SCAN_ACTIVE_LIST_EAPOL))
       this->renderRawStats();
 
   }
@@ -11894,7 +12710,11 @@ bool WiFiScan::checkHostPort(IPAddress ip, uint16_t port, uint16_t timeout) {
 
   client.setTimeout(timeout);
 
+  #ifdef HAS_IDF_3
+  if (client.connect(ip, port, timeout)) {
+  #else
   if (client.connect(ip, port)) {
+  #endif
     client.stop();
     return true;
   }
@@ -11919,6 +12739,8 @@ IPAddress WiFiScan::advanceScanIP() {
 static struct netif* getStationLwipNetif() {
   #ifdef HAS_IDF_3
     esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (station == nullptr)
+      station = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
     if (station == nullptr)
       return nullptr;
 
@@ -11984,10 +12806,19 @@ static err_t requestStationARP(struct netif* station, const ip4_addr_t* ip) {
 
     requestStationARP(netif_interface, &lwip_ip);
 
-    delay(250);
-
-    if (this->readARP(ip_addr))
-      return true;
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      for (uint8_t step = 0; step < 2; step++) {
+        delay(15);
+        if (this->readARP(ip_addr))
+          return true;
+      }
+    #else
+      for (uint8_t step = 0; step < 5; step++) {
+        delay(20);
+        if (this->readARP(ip_addr))
+          return true;
+      }
+    #endif
 
     return false;
   }
@@ -12000,10 +12831,11 @@ static err_t requestStationARP(struct netif* station, const ip4_addr_t* ip) {
     if (netif_interface == nullptr)
       return;
 
-    //this->arp_count = 0;
-
     if (this->current_scan_ip != IPAddress(0, 0, 0, 0) &&
         this->advanceScanIP() != IPAddress(0, 0, 0, 0)) {
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        updateBuroNetProgress("ARP", this->current_scan_ip.toString());
+      #endif
       ip4_addr_t lwip_ip;
       IP4_ADDR(&lwip_ip,
               this->current_scan_ip[0],
@@ -12013,12 +12845,20 @@ static err_t requestStationARP(struct netif* station, const ip4_addr_t* ip) {
 
       requestStationARP(netif_interface, &lwip_ip);
 
-      delay(100);
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        delay(15);
+      #else
+        delay(50);
+      #endif
 
       this->arp_count++;
 
       if (this->arp_count >= 10) {
-        delay(250);
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          delay(60);
+        #else
+          delay(120);
+        #endif
 
         this->arp_count = 0;
 
@@ -12074,6 +12914,10 @@ static err_t requestStationARP(struct netif* station, const ip4_addr_t* ip) {
         this->scan_complete = true;
         #ifdef HAS_SCREEN
           display_obj.queueLine("Scan complete");
+          #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+            display_obj.displayBuffer();
+            updateBuroNetProgress("DONE", String(ipList->size()) + " hosts");
+          #endif
         #endif
       }
     }
@@ -12086,15 +12930,17 @@ void WiFiScan::pingScan(uint8_t scan_mode) {
   if (scan_mode == WIFI_PING_SCAN) {
     if (this->current_scan_ip != IPAddress(0, 0, 0, 0)) {
       this->advanceScanIP();
-      
-      // Check if IP is alive
-      if ((this->current_scan_ip != IPAddress(0, 0, 0, 0)) &&
-          this->isHostAlive(this->current_scan_ip)) {
-        output_line = this->current_scan_ip.toString();
-        marauder::memoryGuardedAdd(ipList, this->current_scan_ip);
-        this->addNetworkScanDisplayResult(String("UP ") + output_line); // GCOVR_EXCL_LINE
-        buffer_obj.append(output_line + "\n");
-        Serial.println(output_line);
+      if (this->current_scan_ip != IPAddress(0, 0, 0, 0)) {
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          updateBuroNetProgress("PING", this->current_scan_ip.toString());
+        #endif
+        if (this->isHostAlive(this->current_scan_ip)) {
+          output_line = this->current_scan_ip.toString();
+          marauder::memoryGuardedAdd(ipList, this->current_scan_ip);
+          this->addNetworkScanDisplayResult(String("UP ") + output_line); // GCOVR_EXCL_LINE
+          buffer_obj.append(output_line + "\n");
+          Serial.println(output_line);
+        }
       }
     }
     else {
@@ -12127,10 +12973,18 @@ void WiFiScan::pingScan(uint8_t scan_mode) {
       if (this->current_scan_ip == IPAddress(0, 0, 0, 0)) {
         return;
       }
-      if (this->singleARP(this->current_scan_ip)) {
-        Serial.println(this->current_scan_ip);
-        this->portScan(scan_mode, targ_port);
-      }
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        updateBuroNetProgress(String(":" + String(targ_port)).c_str(), this->current_scan_ip.toString());
+        if (this->singleARP(this->current_scan_ip) || (this->current_scan_ip == this->gateway)) {
+          Serial.println(this->current_scan_ip);
+          this->portScan(scan_mode, targ_port);
+        }
+      #else
+        if (this->singleARP(this->current_scan_ip)) {
+          Serial.println(this->current_scan_ip);
+          this->portScan(scan_mode, targ_port);
+        }
+      #endif
     }
     else {
       if (!this->scan_complete) {
@@ -12144,15 +12998,102 @@ void WiFiScan::pingScan(uint8_t scan_mode) {
 
 void WiFiScan::portScan(uint8_t scan_mode, uint16_t targ_port) {
   if (scan_mode == WIFI_PORT_SCAN_ALL) {
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      static const uint16_t kCommonPorts[] = {
+        21, 22, 23, 25, 53, 80, 81, 88,
+        110, 111, 135, 139, 143, 179, 443, 445,
+        465, 515, 548, 554, 587, 631, 636, 993,
+        995, 1080, 1433, 1521, 1723, 1883, 2049, 2082,
+        2083, 2222, 2375, 3000, 3128, 3306, 3389, 4443,
+        5000, 5001, 5060, 5432, 5555, 5800, 5900, 6379,
+        6443, 7070, 8000, 8008, 8080, 8081, 8443, 8883,
+        8888, 9000, 9090, 9100, 9200, 10000, 27017, 32400
+      };
+      constexpr uint16_t kCommonPortCount = sizeof(kCommonPorts) / sizeof(kCommonPorts[0]);
+      if (this->current_scan_port < kCommonPortCount) {
+        constexpr uint8_t kBatchSize = 4;
+        int sockfds[kBatchSize] = {-1, -1, -1, -1};
+        uint16_t ports[kBatchSize] = {0};
+        uint8_t active = 0;
+
+        for (uint8_t b = 0; b < kBatchSize && this->current_scan_port < kCommonPortCount; ++b) {
+          const uint16_t p = kCommonPorts[this->current_scan_port++];
+          const int fd = socket(AF_INET, SOCK_STREAM, 0);
+          if (fd < 0) continue;
+          fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+          struct sockaddr_in sa = {};
+          sa.sin_len = sizeof(sa);
+          sa.sin_family = AF_INET;
+          sa.sin_addr.s_addr = static_cast<uint32_t>(this->current_scan_ip);
+          sa.sin_port = htons(p);
+          const int rc = lwip_connect(fd, reinterpret_cast<struct sockaddr*>(&sa), sizeof(sa));
+          if (rc == 0) {
+            close(fd);
+            String output_line = this->current_scan_ip.toString() + ": " + String(p);
+            this->addNetworkScanDisplayResult(String("OPEN ") + output_line);
+            Serial.println(output_line);
+            buffer_obj.append(output_line + "\n");
+          } else if (errno == EINPROGRESS) {
+            sockfds[active] = fd;
+            ports[active] = p;
+            ++active;
+          } else {
+            close(fd);
+          }
+        }
+
+        if (active > 0) {
+          fd_set wfds;
+          FD_ZERO(&wfds);
+          int maxfd = -1;
+          for (uint8_t i = 0; i < active; ++i) {
+            FD_SET(sockfds[i], &wfds);
+            if (sockfds[i] > maxfd) maxfd = sockfds[i];
+          }
+          struct timeval tv = {0, 80000}; // 80 ms parallel batch
+          if (select(maxfd + 1, nullptr, &wfds, nullptr, &tv) > 0) {
+            for (uint8_t i = 0; i < active; ++i) {
+              if (FD_ISSET(sockfds[i], &wfds)) {
+                int so_err = -1;
+                socklen_t len = sizeof(so_err);
+                if (getsockopt(sockfds[i], SOL_SOCKET, SO_ERROR, &so_err, &len) == 0 && so_err == 0) {
+                  String output_line = this->current_scan_ip.toString() + ": " + String(ports[i]);
+                  this->addNetworkScanDisplayResult(String("OPEN ") + output_line);
+                  Serial.println(output_line);
+                  buffer_obj.append(output_line + "\n");
+                }
+              }
+            }
+          }
+          for (uint8_t i = 0; i < active; ++i) close(sockfds[i]);
+        }
+
+        updateBuroNetProgress("PORT", String(this->current_scan_port) + "/" + String(kCommonPortCount));
+      } else {
+        if (!this->scan_complete) {
+          this->scan_complete = true;
+          this->finishNetworkScanDisplay("ports open");
+        }
+      }
+      return;
+    #endif
     if (this->current_scan_port < MAX_PORT) {
       this->current_scan_port = getNextPort(this->current_scan_port);
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        if (this->current_scan_port % 25 == 1)
+          updateBuroNetProgress("PORT", String(this->current_scan_port) + "/" + String(MAX_PORT));
+      #endif
       if (this->current_scan_port % 1000 == 0) {
         Serial.print(F("Checking IP: "));
         Serial.print(this->current_scan_ip);
         Serial.print(F(" Port: "));
         Serial.println(this->current_scan_port);
       }
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (this->checkHostPort(this->current_scan_ip, this->current_scan_port, 60)) {
+      #else
       if (this->checkHostPort(this->current_scan_ip, this->current_scan_port, 100)) {
+      #endif
         String output_line = this->current_scan_ip.toString() + ": " + (String)this->current_scan_port;
         this->addNetworkScanDisplayResult(String("OPEN ") + output_line); // GCOVR_EXCL_LINE
         Serial.println(output_line);
@@ -12168,7 +13109,11 @@ void WiFiScan::portScan(uint8_t scan_mode, uint16_t targ_port) {
   }
 
   else {
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    if (this->checkHostPort(this->current_scan_ip, targ_port, 80)) {
+    #else
     if (this->checkHostPort(this->current_scan_ip, targ_port, 100)) {
+    #endif
       String output_line = this->current_scan_ip.toString() + ": " + (String)targ_port;
       this->addNetworkScanDisplayResult(String("OPEN ") + output_line); // GCOVR_EXCL_LINE
       Serial.println(output_line);
@@ -12182,7 +13127,20 @@ void WiFiScan::updateTrackerUI() {
   uint8_t n = this->build_top10_for_ui(ui_list, MacSortMode::MOST_FRAMES);
 
   #ifdef HAS_SCREEN
-
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    display_obj.tft.setFreeFont(NULL);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.setTextWrap(false);
+    display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, TFT_BLACK);
+    display_obj.tft.setCursor(2, 36);
+    display_obj.tft.setTextColor(TFT_RED, TFT_BLACK);
+    display_obj.tft.print("FLW ");
+    display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    display_obj.tft.print("| WIFI | ");
+    display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    display_obj.tft.print("BLE");
+    display_obj.tft.setCursor(2, 48);
+  #else
     display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 1) + CHAR_WIDTH + EXT_BUTTON_WIDTH + 1);
 
     display_obj.tft.setTextColor(TFT_RED, TFT_BLACK);
@@ -12200,6 +13158,7 @@ void WiFiScan::updateTrackerUI() {
                             TFT_BLACK);
     display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH);
     display_obj.tft.setTextSize(1);
+  #endif
   #endif
 
   Serial.println(F("---------------"));
@@ -12237,6 +13196,10 @@ void WiFiScan::updateTrackerUI() {
 }
 
 void WiFiScan::displayTransmitRate() {
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    // BURO attacks render the richer displayAttackStatus() panel instead.
+    return;
+  #endif
   String displayString = "";
   String displayString2 = "";
   displayString.concat(text18);
@@ -12247,6 +13210,258 @@ void WiFiScan::displayTransmitRate() {
     display_obj.tft.setTextColor(TFT_GREEN, TFT_BLACK);
     display_obj.showCenterText(displayString2.c_str(), TFT_HEIGHT / 2);
     display_obj.showCenterText(displayString.c_str(), TFT_HEIGHT / 2);
+  #endif
+}
+
+#ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+void WiFiScan::drawBuroScanHeader(const char* title, const char* hint) {
+  #ifdef HAS_SCREEN
+    const BuroTheme& th = buro_hw.theme();
+    TFT_eSPI& tft = display_obj.tft;
+    buro_scan_title = title ? String(title) : String("SCAN");
+    tft.setFreeFont(NULL);
+    tft.setTextSize(1);
+    tft.setTextWrap(false);
+    tft.fillRect(0, STATUS_BAR_WIDTH, SCREEN_WIDTH, 16, th.panel);
+    tft.drawFastHLine(0, STATUS_BAR_WIDTH + 15, SCREEN_WIDTH, th.secondary);
+    tft.setTextColor(th.accent, th.panel);
+    String hdr = "> " + buro_scan_title;
+    if (hdr.length() > 14) hdr = hdr.substring(0, 14);
+    tft.drawString(hdr, 3, STATUS_BAR_WIDTH + 4, 1);
+    tft.setTextColor(th.secondary, th.panel);
+    tft.drawRightString("CH:" + String(this->set_channel), SCREEN_WIDTH - 3, STATUS_BAR_WIDTH + 4, 1);
+
+    tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 34, th.bg);
+    if (hint && hint[0] != '\0') {
+      tft.setTextColor(th.muted, th.bg);
+      tft.drawCentreString(hint, SCREEN_WIDTH / 2, 74, 1);
+    }
+    updateBuroScanFooter(millis(), "RX", buro_scan_rx_count);
+  #else
+    (void)title;
+    (void)hint;
+  #endif
+}
+
+void WiFiScan::updateBuroScanFooter(uint32_t currentTime, const char* metric_label,
+                                    uint32_t metric_val, const char* right_hint) {
+  #ifdef HAS_SCREEN
+    const BuroTheme& th = buro_hw.theme();
+    TFT_eSPI& tft = display_obj.tft;
+    tft.setFreeFont(NULL);
+    tft.setTextSize(1);
+    tft.setTextWrap(false);
+    // Keep top channel badge synced cleanly without touching list area
+    tft.fillRect(SCREEN_WIDTH - 36, STATUS_BAR_WIDTH + 1, 35, 13, th.panel);
+    tft.setTextColor(th.secondary, th.panel);
+    String ch_s = "CH:" + String(this->set_channel);
+    tft.drawRightString(ch_s, SCREEN_WIDTH - 3, STATUS_BAR_WIDTH + 4, 1);
+
+    const int16_t fy = SCREEN_HEIGHT - 12;
+    tft.fillRect(0, fy, SCREEN_WIDTH, 12, th.bg);
+    tft.drawFastHLine(0, fy, SCREEN_WIDTH, th.panel);
+    tft.setTextColor(th.ok, th.bg);
+    tft.drawString(String(metric_label) + ":" + String(metric_val), 3, fy + 2, 1);
+    tft.setTextColor(th.muted, th.bg);
+    tft.drawRightString(right_hint, SCREEN_WIDTH - 3, fy + 2, 1);
+    buro_scan_hud_ms = currentTime;
+  #else
+    (void)currentTime; (void)metric_label; (void)metric_val; (void)right_hint;
+  #endif
+}
+
+void WiFiScan::updateBuroNetProgress(const char* prefix, const String& value) {
+  #ifdef HAS_SCREEN
+    const BuroTheme& th = buro_hw.theme();
+    TFT_eSPI& tft = display_obj.tft;
+    const int16_t fy = SCREEN_HEIGHT - 12;
+    tft.setFreeFont(NULL);
+    tft.setTextSize(1);
+    tft.setTextWrap(false);
+    tft.fillRect(0, fy, SCREEN_WIDTH, 12, th.bg);
+    tft.drawFastHLine(0, fy, SCREEN_WIDTH, th.panel);
+    tft.setTextColor(th.secondary, th.bg);
+    String s = String(prefix) + " " + value;
+    if (s.length() > 15) s = s.substring(0, 15);
+    tft.drawString(s, 3, fy + 2, 1);
+    tft.setTextColor(th.muted, th.bg);
+    tft.drawRightString("C:EXIT", SCREEN_WIDTH - 3, fy + 2, 1);
+  #else
+    (void)prefix; (void)value;
+  #endif
+}
+#endif
+
+void WiFiScan::updateAttackStatus(uint32_t currentTime) {
+  #if defined(HAS_SCREEN) && defined(MARAUDER_CUSTOM_S3_OVERRIDE)
+    const uint8_t m = currentScanMode;
+    const bool attack =
+        (m == WIFI_ATTACK_BEACON_LIST) || (m == WIFI_ATTACK_BEACON_SPAM) ||
+        (m == WIFI_ATTACK_CSA) || (m == WIFI_ATTACK_QUIET) ||
+        (m == WIFI_ATTACK_RICK_ROLL) || (m == WIFI_ATTACK_FUNNY_BEACON) ||
+        (m == WIFI_ATTACK_AUTH) || (m == WIFI_ATTACK_DEAUTH) ||
+        (m == WIFI_ATTACK_DEAUTH_MANUAL) || (m == WIFI_ATTACK_DEAUTH_TARGETED) ||
+        (m == WIFI_ATTACK_BAD_MSG) || (m == WIFI_ATTACK_BAD_MSG_TARGETED) ||
+        (m == WIFI_ATTACK_SLEEP) || (m == WIFI_ATTACK_SLEEP_TARGETED) ||
+        (m == WIFI_ATTACK_AP_SPAM) || (m == WIFI_ATTACK_SAE_COMMIT) ||
+        (m == WIFI_ATTACK_MIMIC) || (m == BT_ATTACK_SOUR_APPLE) ||
+        (m == BT_ATTACK_APPLE_JUICE) || (m == BT_ATTACK_SWIFTPAIR_SPAM) ||
+        (m == BT_ATTACK_SAMSUNG_SPAM) || (m == BT_ATTACK_GOOGLE_SPAM) ||
+        (m == BT_ATTACK_FLIPPER_SPAM) || (m == BT_ATTACK_SPAM_ALL) ||
+        (m == BT_SPOOF_AIRTAG);
+    if (!attack || currentTime - attack_status_ms < 350)
+      return;
+    attack_status_ms = currentTime;
+    displayAttackStatus();
+  #endif
+}
+
+void WiFiScan::displayAttackStatus() {
+  #if defined(HAS_SCREEN) && defined(MARAUDER_CUSTOM_S3_OVERRIDE)
+    const BuroTheme& th = buro_hw.theme();
+    TFT_eSPI& tft = display_obj.tft;
+    const int16_t top = STATUS_BAR_WIDTH;
+    tft.setFreeFont(NULL);
+    tft.setTextWrap(false);
+
+    if (!buro_attack_ui_drawn) {
+      buro_attack_ui_drawn = true;
+      tft.fillRect(0, top, SCREEN_WIDTH, SCREEN_HEIGHT - top, th.bg);
+      // Title bar (y=18..33)
+      tft.fillRect(0, top, SCREEN_WIDTH, 16, th.panel);
+      tft.drawFastHLine(0, top + 15, SCREEN_WIDTH, th.accent);
+      tft.setTextSize(1);
+      tft.setTextColor(th.accent, th.panel);
+      String title = ">> " + (attack_status_title.length() ? attack_status_title : String("ATTACK"));
+      if (title.length() > 15) title = title.substring(0, 15);
+      tft.drawString(title, 3, top + 4, 1);
+
+      // Rate & Total Card (y=36..73)
+      tft.fillRect(3, 36, SCREEN_WIDTH - 6, 37, th.panel);
+      tft.drawRoundRect(3, 36, SCREEN_WIDTH - 6, 37, 3, th.secondary);
+      tft.setTextColor(th.muted, th.panel);
+      tft.drawString("RATE", 8, 40, 1);
+      tft.drawRightString("TX TOTAL", SCREEN_WIDTH - 8, 40, 1);
+      tft.drawRoundRect(8, 63, SCREEN_WIDTH - 16, 6, 2, th.bg);
+
+      // Footer bar (y=148..159)
+      tft.drawFastHLine(0, SCREEN_HEIGHT - 12, SCREEN_WIDTH, th.panel);
+      tft.setTextColor(th.alert, th.bg);
+      tft.drawString("* ACTIVE TX", 4, SCREEN_HEIGHT - 10, 1);
+      tft.setTextColor(th.muted, th.bg);
+      tft.drawRightString("C:STOP", SCREEN_WIDTH - 4, SCREEN_HEIGHT - 10, 1);
+    }
+
+    const uint32_t now = millis();
+    const uint32_t dt = now - attack_status_last_ms;
+    uint32_t rate = 0;
+    if (dt > 0 && packets_sent >= attack_status_last_count) {
+      rate = static_cast<uint32_t>(
+          (static_cast<uint64_t>(packets_sent - attack_status_last_count) * 1000) / dt);
+    }
+    attack_status_last_count = packets_sent;
+    attack_status_last_ms = now;
+
+    // Elapsed mm:ss in top right
+    const uint32_t sec = (now - buro_attack_started_ms) / 1000;
+    char ebuf[10];
+    snprintf(ebuf, sizeof(ebuf), "%02lu:%02lu", (unsigned long)(sec / 60), (unsigned long)(sec % 60));
+    tft.fillRect(SCREEN_WIDTH - 36, top + 2, 34, 11, th.panel);
+    tft.setTextSize(1);
+    tft.setTextColor(th.secondary, th.panel);
+    tft.drawRightString(ebuf, SCREEN_WIDTH - 3, top + 4, 1);
+
+    // Rate (large) + Total TX (right)
+    tft.fillRect(8, 49, 64, 13, th.panel);
+    tft.setTextSize(1);
+    tft.setTextColor(th.ok, th.panel);
+    tft.drawString(String(rate) + " p/s", 8, 51, 1);
+    tft.fillRect(72, 49, 48, 13, th.panel);
+    tft.setTextColor(TFT_WHITE, th.panel);
+    tft.drawRightString(String(packets_sent), SCREEN_WIDTH - 8, 51, 1);
+
+    // Activity bar proportional to rate (capped at 400 pkt/s -> full width)
+    const int16_t bar_w = SCREEN_WIDTH - 18;
+    const int16_t fill_w = (rate == 0) ? 0 : min(bar_w, max((int16_t)4, (int16_t)((rate * bar_w) / 350)));
+    tft.fillRect(9, 64, bar_w, 4, th.bg);
+    if (fill_w > 0) tft.fillRect(9, 64, fill_w, 4, rate > 120 ? th.accent : th.ok);
+
+    // Telemetry details area (y=76..145)
+    tft.fillRect(0, 76, SCREEN_WIDTH, 70, th.bg);
+    tft.setTextSize(1);
+    const uint8_t m = currentScanMode;
+    const bool is_bt = (m >= BT_ATTACK_SOUR_APPLE && m <= BT_ATTACK_FLIPPER_SPAM) || (m == BT_SPOOF_AIRTAG);
+
+    if (is_bt) {
+      tft.setTextColor(th.secondary, th.bg);
+      tft.drawString("PROTO: " + (m == BT_ATTACK_SPAM_ALL ? String("ALL (6x ROT)") : attack_status_title), 4, 78, 1);
+      tft.setTextColor(TFT_WHITE, th.bg);
+      tft.drawString("MAC: " + (buro_ble_last_mac.length() ? buro_ble_last_mac : String("RAND BLE")), 4, 91, 1);
+      tft.setTextColor(th.muted, th.bg);
+      tft.drawString("TX PWR: +20 dBm", 4, 104, 1);
+      tft.drawString("BURST: " + String(packets_sent), 4, 117, 1);
+    } else {
+      // Wi-Fi protocol / channel row
+      String proto = "FRAME: 802.11 MGMT";
+      if (m == WIFI_ATTACK_CSA)
+        proto = "CSA CH:" + String(set_channel) + " -> CH:" + String(buro_csa_target_ch);
+      else if (m == WIFI_ATTACK_QUIET)
+        proto = "QUIET IE  CH:" + String(set_channel);
+      else if (m == WIFI_ATTACK_BAD_MSG || m == WIFI_ATTACK_BAD_MSG_TARGETED)
+        proto = "EAPOL M1  CH:" + String(set_channel);
+      else if (m == WIFI_ATTACK_SLEEP || m == WIFI_ATTACK_SLEEP_TARGETED)
+        proto = "ASSOC-PS  CH:" + String(set_channel);
+      else if (m == WIFI_ATTACK_DEAUTH || m == WIFI_ATTACK_DEAUTH_MANUAL || m == WIFI_ATTACK_DEAUTH_TARGETED)
+        proto = "DEAUTH    CH:" + String(set_channel);
+      else if (m == WIFI_ATTACK_SAE_COMMIT)
+        proto = "SAE TX:" + String(this->data_frames) + " RX:" + String(this->mgmt_frames);
+      else if (m == WIFI_ATTACK_AUTH)
+        proto = "PROBE/AUTH CH:" + String(set_channel);
+      else if (m == WIFI_ATTACK_BEACON_SPAM || m == WIFI_ATTACK_RICK_ROLL || m == WIFI_ATTACK_FUNNY_BEACON || m == WIFI_ATTACK_BEACON_LIST)
+        proto = "BEACON TX  CH:" + String(set_channel);
+
+      tft.setTextColor(th.secondary, th.bg);
+      if (proto.length() > 20) proto = proto.substring(0, 20);
+      tft.drawString(proto, 4, 78, 1);
+
+      int16_t y = 92;
+      int shown = 0;
+      for (int i = 0; i < access_points->size() && shown < 4; i++) {
+        AccessPoint ap = access_points->get(i);
+        const bool active = guided_attack_profile
+            ? (ap.attack_scope != ATTACK_AP_SCOPE_NONE)
+            : ap.selected;
+        if (!active) continue;
+        String scope = "SEL";
+        if (guided_attack_profile) {
+          if (ap.attack_scope == ATTACK_AP_SCOPE_BROADCAST) scope = "BCST";
+          else if (ap.attack_scope == ATTACK_AP_SCOPE_ALL_STATIONS) scope = "STA";
+          else scope = "PICK";
+        }
+        String line = "C" + String(ap.channel) + " " + screenName(ap.essid);
+        if (line.length() > 15) line = line.substring(0, 15);
+        line += " " + scope;
+        tft.setTextColor(TFT_WHITE, th.bg);
+        tft.drawString(line, 4, y, 1);
+        y += 12;
+        shown++;
+      }
+      if (shown == 0) {
+        if (m == WIFI_ATTACK_BEACON_SPAM || m == WIFI_ATTACK_RICK_ROLL || m == WIFI_ATTACK_FUNNY_BEACON) {
+          tft.setTextColor(th.muted, th.bg);
+          tft.drawString("Broadcast SSID flood", 4, 94, 1);
+        } else if (m == WIFI_ATTACK_BEACON_LIST) {
+          tft.setTextColor(th.muted, th.bg);
+          tft.drawString("SSID List: " + String(ssids->size()), 4, 94, 1);
+        } else if (m == WIFI_ATTACK_DEAUTH_MANUAL) {
+          tft.setTextColor(TFT_WHITE, th.bg);
+          tft.drawString("DST " + screenMac(this->dst_mac), 4, 94, 1);
+        } else {
+          tft.setTextColor(th.alert, th.bg);
+          tft.drawString("No targets selected", 4, 94, 1);
+        }
+      }
+    }
   #endif
 }
 
@@ -13114,6 +14329,57 @@ void WiFiScan::runFoxHunt(uint32_t currentTime) {
     else
       return;
 
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      const BuroTheme& th = buro_hw.theme();
+      display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, TFT_BLACK);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextSize(1);
+      if (!this->fox_hunt_target.active) {
+        display_obj.tft.setTextColor(th.muted, TFT_BLACK);
+        display_obj.tft.drawCentreString("Waiting target...", SCREEN_WIDTH / 2, 74, 1);
+        updateBuroScanFooter(currentTime, "CH", (uint32_t)this->set_channel, "C:EXIT");
+        return;
+      }
+
+      if (currentScanMode == WIFI_SCAN_SIG_STREN) {
+        if (marauder::foxHuntTargetIsStale(currentTime, this->fox_hunt_target.last_seen_ms, 1500)) {
+          #ifdef HAS_DUAL_BAND
+            this->dual_band_channel_index = (this->dual_band_channel_index + 1) % DUAL_BAND_CHANNELS;
+            this->changeChannel(this->dual_band_channels[this->dual_band_channel_index]);
+          #else
+            uint8_t next_channel = marauder::foxHuntNextChannel(this->set_channel, MAX_CHANNEL);
+            this->changeChannel(next_channel);
+          #endif
+        } else {
+          this->changeChannel(this->fox_hunt_target.channel);
+        }
+      }
+
+      int targ_rssi = this->fox_hunt_target.rssi;
+      uint16_t rcol = rssiToColorScaled(targ_rssi);
+      display_obj.tft.setTextColor(th.secondary, TFT_BLACK);
+      display_obj.tft.drawCentreString(screenIdentifier(this->fox_hunt_target.name).substring(0, 20).c_str(),
+                                       SCREEN_WIDTH / 2, 42, 1);
+      if (currentScanMode == WIFI_SCAN_SIG_STREN) {
+        display_obj.tft.setTextColor(th.muted, TFT_BLACK);
+        display_obj.tft.drawCentreString(("CH:" + String(this->fox_hunt_target.channel)).c_str(),
+                                         SCREEN_WIDTH / 2, 56, 1);
+      }
+      display_obj.tft.setTextSize(2);
+      display_obj.tft.setTextColor(rcol, TFT_BLACK);
+      display_obj.tft.drawCentreString((String(targ_rssi) + " dBm").c_str(), SCREEN_WIDTH / 2, 74, 1);
+      display_obj.tft.setTextSize(1);
+
+      const int16_t bar_max_w = SCREEN_WIDTH - 18;
+      int16_t fill_w = (int16_t)(((long)rssiToBarWidth(targ_rssi) * bar_max_w) / TFT_WIDTH);
+      if (fill_w < 2 && targ_rssi > -100) fill_w = 2;
+      if (fill_w > bar_max_w) fill_w = bar_max_w;
+      display_obj.tft.drawRoundRect(8, 106, SCREEN_WIDTH - 16, 16, 3, th.panel);
+      display_obj.tft.fillRoundRect(9, 107, fill_w, 14, 2, rcol);
+      updateBuroScanFooter(currentTime, "RSSI", (uint32_t)(targ_rssi < 0 ? -targ_rssi : targ_rssi), "C:EXIT");
+      return;
+    #endif
+
     display_obj.tft.fillRect(0, (TFT_HEIGHT / 3), TFT_WIDTH, TFT_HEIGHT / 3, TFT_BLACK);
 
     #ifdef HAS_BT
@@ -13231,7 +14497,11 @@ void WiFiScan::main(uint32_t currentTime)
   else if (currentScanMode == WIFI_SCAN_SAE_COMMIT) {
     if (currentTime - initTime >= 250) {
       initTime = millis();
-      this->channelHop(true);
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        this->channelHop(this->filterActive());
+      #else
+        this->channelHop(true);
+      #endif
     }
   }
   else if (currentScanMode == BT_SCAN_FOX_HUNT) {
@@ -13248,7 +14518,11 @@ void WiFiScan::main(uint32_t currentTime)
         }
         else {
           if (WiFi.scanComplete() != WIFI_SCAN_RUNNING) {
-            pBLEScan->start(0, scanCompleteCB, false);
+            #ifdef HAS_NIMBLE_2
+              pBLEScan->start(0, false, false);
+            #else
+              pBLEScan->start(0, scanCompleteCB, false);
+            #endif
             this->ble_scanning = true;
             return;
           }
@@ -13368,30 +14642,55 @@ void WiFiScan::main(uint32_t currentTime)
       #ifdef HAS_BT
         this->bt_pending_clear = true;
         pBLEScan->stop();
-        delay(5);
-        while (bt_cb_busy)
-          delay(100);
+        const uint32_t wait_start = millis();
+        while (bt_cb_busy && millis() - wait_start < 500)
+          delay(1);
+        bt_cb_busy = false;
         pBLEScan->clearResults();
         this->bt_pending_clear = false;
-        pBLEScan->start(0, scanCompleteCB, false);
+        #ifdef HAS_NIMBLE_2
+          pBLEScan->start(0, false, false);
+        #else
+          pBLEScan->start(0, scanCompleteCB, false);
+        #endif
       #endif
 
       #ifdef HAS_SCREEN
-        display_obj.tft.fillRect(0,
-                                (STATUS_BAR_WIDTH * 2) + 1 + EXT_BUTTON_WIDTH,
-                                TFT_WIDTH,
-                                TFT_HEIGHT - STATUS_BAR_WIDTH + 1,
-                                TFT_BLACK);
-                                
-        display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH);
-        display_obj.tft.setTextSize(1);
-        display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          display_obj.tft.setFreeFont(NULL);
+          display_obj.tft.setTextSize(1);
+          display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, TFT_BLACK);
+          if (airtags->size() == 0) {
+            display_obj.tft.setTextColor(buro_hw.theme().muted, TFT_BLACK);
+            display_obj.tft.drawCentreString("Waiting FindMy...", SCREEN_WIDTH / 2, 74, 1);
+          } else {
+            for (int y = 0; y < airtags->size() && y < 9; y++) {
+              AirTag airtag = airtags->get(y);
+              int last_seen_sec = (millis() - airtag.last_seen) / 1000;
+              display_obj.tft.setCursor(2, 36 + y * 12);
+              display_obj.tft.setTextColor(rssiToColor(airtag.rssi), TFT_BLACK);
+              display_obj.tft.print(String(airtag.rssi) + " " + String(last_seen_sec) + "s " +
+                                    screenMac(airtag.mac).substring(6));
+            }
+          }
+          updateBuroScanFooter(millis(), "TAG", (uint32_t)airtags->size(), "C:EXIT");
+        #else
+          display_obj.tft.fillRect(0,
+                                  (STATUS_BAR_WIDTH * 2) + 1 + EXT_BUTTON_WIDTH,
+                                  TFT_WIDTH,
+                                  TFT_HEIGHT - STATUS_BAR_WIDTH + 1,
+                                  TFT_BLACK);
+                                  
+          display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH);
+          display_obj.tft.setTextSize(1);
+          display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
 
-        for (int y = 0; y < airtags->size(); y++) {
-          AirTag airtag = airtags->get(y);
-          float last_seen_sec = (millis() - airtag.last_seen) / 1000;
-          display_obj.tft.println((String)airtag.rssi + " " + (String)last_seen_sec + "s " + screenMac(airtag.mac));
-        }
+          for (int y = 0; y < airtags->size(); y++) {
+            AirTag airtag = airtags->get(y);
+            float last_seen_sec = (millis() - airtag.last_seen) / 1000;
+            display_obj.tft.println((String)airtag.rssi + " " + (String)last_seen_sec + "s " + screenMac(airtag.mac));
+          }
+        #endif
       #endif
     }
   }
@@ -13446,10 +14745,29 @@ void WiFiScan::main(uint32_t currentTime)
 
     if (currentScanMode == BT_SCAN_ANALYZER) {
       #ifdef HAS_BT
-        pBLEScan->stop();
-        delay(5);
-        pBLEScan->clearResults();
-        pBLEScan->start(0, scanCompleteCB, false);
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          if (currentTime - buro_analyzer_clear_ms >= 1500) {
+            buro_analyzer_clear_ms = currentTime;
+            this->bt_pending_clear = true;
+            pBLEScan->stop();
+            const uint32_t wait_start = millis();
+            while (bt_cb_busy && millis() - wait_start < 200)
+              delay(1);
+            bt_cb_busy = false;
+            pBLEScan->clearResults();
+            this->bt_pending_clear = false;
+            #ifdef HAS_NIMBLE_2
+              pBLEScan->start(0, false, false);
+            #else
+              pBLEScan->start(0, scanCompleteCB, false);
+            #endif
+          }
+        #else
+          pBLEScan->stop();
+          delay(5);
+          pBLEScan->clearResults();
+          pBLEScan->start(0, scanCompleteCB, false);
+        #endif
       #endif
     }
   }
@@ -13488,6 +14806,30 @@ void WiFiScan::main(uint32_t currentTime)
            (currentScanMode == BT_ATTACK_FLIPPER_SPAM) ||
            (currentScanMode == BT_SPOOF_AIRTAG)) {
     #ifdef HAS_BT
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        if (currentScanMode == BT_ATTACK_SPAM_ALL) {
+          static const EBLEPayloadType kAllSpam[] = {
+            Google, Samsung, Microsoft, Apple, Apple2, FlipperZero
+          };
+          const uint32_t prev_sent = packets_sent;
+          this->executeBLESpam(kAllSpam[buro_ble_spam_step % 6]);
+          if (packets_sent != prev_sent)
+            buro_ble_spam_step = (buro_ble_spam_step + 1) % 6;
+        } else if (currentScanMode == BT_ATTACK_GOOGLE_SPAM)
+          this->executeBLESpam(Google);
+        else if (currentScanMode == BT_ATTACK_SAMSUNG_SPAM)
+          this->executeBLESpam(Samsung);
+        else if (currentScanMode == BT_ATTACK_SWIFTPAIR_SPAM)
+          this->executeBLESpam(Microsoft);
+        else if (currentScanMode == BT_ATTACK_SOUR_APPLE)
+          this->executeBLESpam(Apple);
+        else if (currentScanMode == BT_ATTACK_APPLE_JUICE)
+          this->executeBLESpam(Apple2);
+        else if (currentScanMode == BT_ATTACK_FLIPPER_SPAM)
+          this->executeBLESpam(FlipperZero);
+        else if (currentScanMode == BT_SPOOF_AIRTAG)
+          this->executeBLESpam(Airtag);
+      #else
       if (currentTime - initTime >= 1000) {
         initTime = millis();
         String displayString = "";
@@ -13528,7 +14870,7 @@ void WiFiScan::main(uint32_t currentTime)
       
       if (currentScanMode == BT_SPOOF_AIRTAG)
         this->executeBLESpam(Airtag);
-
+      #endif
     #endif
   }
   else if (currentScanMode == WIFI_SCAN_DISPLAY_AP_INFO) {
@@ -13584,8 +14926,11 @@ void WiFiScan::main(uint32_t currentTime)
       }
     }
 
-    if (evil_portal_obj.ap_index > -1)
-      this->changeChannel(access_points->get(evil_portal_obj.ap_index).channel);
+    if (evil_portal_obj.ap_index > -1 && evil_portal_obj.ap_index < access_points->size()) {
+      const int target_ep_ch = access_points->get(evil_portal_obj.ap_index).channel;
+      if (this->set_channel != target_ep_ch)
+        this->changeChannel(target_ep_ch);
+    }
     
     evil_portal_obj.main(currentScanMode);
   }
@@ -13593,7 +14938,8 @@ void WiFiScan::main(uint32_t currentTime)
   {
     #ifdef HAS_SCREEN
       #if defined(HAS_ILI9341) || (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
-          defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) // GCOVR_EXCL_LINE
+          defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
+          defined(MARAUDER_CUSTOM_S3_OVERRIDE) // GCOVR_EXCL_LINE
         packetMonitorMain(currentTime);
       #endif
     #endif
@@ -13691,7 +15037,9 @@ void WiFiScan::main(uint32_t currentTime)
     if (currentTime - initTime >= 1000) {
       initTime = millis();
       this->displayTransmitRate();
-      packets_sent = 0;
+      #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
+        packets_sent = 0;
+      #endif
     }
   }
   else if (currentScanMode == WIFI_ATTACK_DEAUTH_TARGETED) {
@@ -13730,7 +15078,9 @@ void WiFiScan::main(uint32_t currentTime)
     {
       initTime = millis();
       this->displayTransmitRate();
-      packets_sent = 0;
+      #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
+        packets_sent = 0;
+      #endif
     }
   }
   else if ((currentScanMode == WIFI_ATTACK_BEACON_LIST)) {
@@ -13742,7 +15092,9 @@ void WiFiScan::main(uint32_t currentTime)
     {
       initTime = millis();
       this->displayTransmitRate();
-      packets_sent = 0;
+      #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
+        packets_sent = 0;
+      #endif
     }
   }
   else if ((currentScanMode == WIFI_ATTACK_AP_SPAM) ||
@@ -13752,12 +15104,6 @@ void WiFiScan::main(uint32_t currentTime)
       if (access_points->get(i).selected)
         this->broadcastCustomBeacon(currentTime, access_points->get(i), currentScanMode);
     }
-
-    /*if (currentTime - initTime >= 1000) {
-      initTime = millis();
-      this->displayTransmitRate();
-      packets_sent = 0;
-    }*/
   }
   else if ((currentScanMode == WIFI_ATTACK_RICK_ROLL)) {
     if (!rick_roll_identities_ready) {
@@ -13778,7 +15124,9 @@ void WiFiScan::main(uint32_t currentTime)
     {
       initTime = millis();
       this->displayTransmitRate();
-      packets_sent = 0;
+      #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
+        packets_sent = 0;
+      #endif
     }
   }
   else if ((currentScanMode == WIFI_ATTACK_FUNNY_BEACON)) {
@@ -13800,13 +15148,56 @@ void WiFiScan::main(uint32_t currentTime)
     {
       initTime = millis();
       this->displayTransmitRate();
-      packets_sent = 0;
+      #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
+        packets_sent = 0;
+      #endif
     }
   }
   #ifdef HAS_GPS
     else if ((currentScanMode == WIFI_SCAN_OFF))
       if(gps_obj.queue_enabled())
         gps_obj.disable_queue();
+  #endif
+
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    if (currentTime - buro_scan_hud_ms >= 450) {
+      const uint8_t m = currentScanMode;
+      if ((m == WIFI_SCAN_AP) || (m == WIFI_SCAN_AP_STA))
+        updateBuroScanFooter(currentTime, "AP", (uint32_t)access_points->size());
+      else if (m == WIFI_SCAN_PROBE)
+        updateBuroScanFooter(currentTime, "PRB", (uint32_t)probe_req_ssids->size());
+      else if (m == WIFI_SCAN_DEAUTH || m == WIFI_SCAN_SAE_COMMIT)
+        updateBuroScanFooter(currentTime, "HIT", buro_scan_rx_count);
+      else if (m == WIFI_SCAN_RAW_CAPTURE)
+        updateBuroScanFooter(currentTime, "PKT", this->mgmt_frames + this->data_frames);
+      else if (m == WIFI_SCAN_EAPOL || m == WIFI_SCAN_ACTIVE_EAPOL || m == WIFI_SCAN_ACTIVE_LIST_EAPOL)
+        updateBuroScanFooter(currentTime, "EAP", this->eapol_frames);
+      else if (m == WIFI_SCAN_PWN)
+        updateBuroScanFooter(currentTime, "BCN", buro_scan_rx_count);
+      else if (m == WIFI_SCAN_PINESCAN)
+        updateBuroScanFooter(currentTime, "PIN", (uint32_t)confirmed_pinescan->size());
+      else if (m == WIFI_SCAN_MULTISSID)
+        updateBuroScanFooter(currentTime, "MLT", (uint32_t)confirmed_multissid->size());
+      else if (m == BT_SCAN_ALL || m == BT_SCAN_IBEACON)
+        updateBuroScanFooter(currentTime, "BLE", (uint32_t)ble_devices->size(), "C:EXIT");
+      else if (m == BT_SCAN_FLIPPER)
+        updateBuroScanFooter(currentTime, "FLP", (uint32_t)flippers->size(), "C:EXIT");
+      else if (m == BT_SCAN_AIRTAG)
+        updateBuroScanFooter(currentTime, "TAG", (uint32_t)airtags->size(), "C:EXIT");
+      else if (m == BT_SCAN_FLOCK)
+        updateBuroScanFooter(currentTime, "FLK", this->flock_devices, "C:EXIT");
+      else if (m == BT_SCAN_RAYBAN || m == BT_SCAN_SKIMMERS)
+        updateBuroScanFooter(currentTime, "RUN", (currentTime / 1000), "C:EXIT");
+      else if (m == WIFI_SCAN_CHAN_ANALYZER)
+        updateBuroScanFooter(currentTime, "PKT", (uint32_t)(this->_analyzer_values[0] >= 0 ? this->_analyzer_values[0] / BASE_MULTIPLIER : 0));
+      else if (m == WIFI_SCAN_CHAN_ACT)
+        updateBuroScanFooter(currentTime, "PG", (uint32_t)this->activity_page, "U/D:PG");
+      else if (m == BT_SCAN_ANALYZER)
+        updateBuroScanFooter(currentTime, "BLE", (uint32_t)(this->_analyzer_values[0] >= 0 ? this->_analyzer_values[0] / BASE_MULTIPLIER : 0), "C:EXIT");
+      else if (m == WIFI_SCAN_EVIL_PORTAL)
+        updateBuroScanFooter(currentTime, "AP", 1, "C:EXIT");
+    }
+    updateAttackStatus(currentTime);
   #endif
 
   if ((WiFi.status() == WL_CONNECTED) || (WiFi.softAPIP() != IPAddress(0,0,0,0))) {

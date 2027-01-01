@@ -72,6 +72,8 @@ bool updateLevel(uint32_t now_ms, TFT_eSPI& tft) {
   const BuroTheme& th = buro_hw.theme();
   BuroMpuData d;
   if (!buro_hw.readMpu(d)) {
+    tft.fillCircle(64, 66, 36, th.bg);
+    tft.setTextSize(1);
     tft.setTextColor(th.alert, th.bg);
     tft.drawCentreString("MPU ERROR", 64, 62, 1);
     return true;
@@ -115,10 +117,10 @@ bool updateLevel(uint32_t now_ms, TFT_eSPI& tft) {
   tft.fillCircle(bx, by, 4, aligned ? th.ok : th.accent);
   tft.drawCircle(bx, by, 4, TFT_WHITE);
 
-  // Numeric readouts
+  // Numeric readouts (CP437 GLCD font degree glyph = 248)
   char pbuf[16], rbuf[16];
-  snprintf(pbuf, sizeof(pbuf), "P:%+5.1f%c", pitch, 247);
-  snprintf(rbuf, sizeof(rbuf), "R:%+5.1f%c", roll, 247);
+  snprintf(pbuf, sizeof(pbuf), "P:%+5.1f%c", pitch, 248);
+  snprintf(rbuf, sizeof(rbuf), "R:%+5.1f%c", roll, 248);
   tft.fillRect(0, 110, SCREEN_WIDTH, 32, th.bg);
   tft.setTextSize(1);
   tft.setTextColor(aligned ? th.ok : TFT_WHITE, th.bg);
@@ -557,6 +559,8 @@ void spawnFood() {
 
 void drawSnakeScore(TFT_eSPI& tft) {
   const BuroTheme& th = buro_hw.theme();
+  tft.setFreeFont(NULL);
+  tft.setTextSize(1);
   tft.fillRect(0, 0, SCREEN_WIDTH, 15, th.panel);
   tft.drawFastHLine(0, 15, SCREEN_WIDTH, th.secondary);
   char buf[28];
@@ -655,9 +659,10 @@ bool updateSnake(uint32_t now_ms, TFT_eSPI& tft) {
   }
 
   Pt tail = s_sn_body[s_sn_len - 1];
-  if (!ate) {
+  if (!ate || s_sn_len >= SN_MAX) {
     drawSnakeCell(tft, tail.x, tail.y, th.bg);
-  } else if (s_sn_len < SN_MAX) {
+  }
+  if (ate && s_sn_len < SN_MAX) {
     s_sn_len++;
   }
 

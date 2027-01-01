@@ -240,23 +240,34 @@ void WiFiScan::RunRemoteIdScan(uint8_t scan_mode, uint16_t color) {
 
   #ifdef HAS_SCREEN
     setupScanDisplayArea(TFT_BLACK, color);
-    // Preserve the status bar at the top of the display. Clearing the entire
-    // screen erases its background, while periodic status updates repaint only
-    // individual fields and leave the bar looking fragmented.
-    display_obj.tft.fillRect(0, STATUS_BAR_WIDTH, SCREEN_WIDTH,
-                             SCREEN_HEIGHT - STATUS_BAR_WIDTH, TFT_BLACK);
-    display_obj.tft.setTextWrap(false);
-    display_obj.tft.setTextSize(1);
-    display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    display_obj.tft.drawCentreString(scan_mode == REMOTE_ID_SCAN_TARGET
-                                        ? "Remote ID Target"
-                                        : "Remote ID Scan",
-                                    TFT_WIDTH / 2, 16, 2);
-    #ifdef HAS_ILI9341
-      display_obj.touchToExit();
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      buro_scan_rx_count = 0;
+      buro_scan_hud_ms = 0;
+      drawBuroScanHeader(scan_mode == REMOTE_ID_SCAN_TARGET
+                             ? "REMOTE ID TARG"
+                             : "REMOTE ID SCAN",
+                         "Listening WiFi+BLE...");
+    #else
+      // Preserve the status bar at the top of the display. Clearing the entire
+      // screen erases its background, while periodic status updates repaint only
+      // individual fields and leave the bar looking fragmented.
+      display_obj.tft.fillRect(0, STATUS_BAR_WIDTH, SCREEN_WIDTH,
+                               SCREEN_HEIGHT - STATUS_BAR_WIDTH, TFT_BLACK);
+      display_obj.tft.setTextWrap(false);
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
+      display_obj.tft.drawCentreString(scan_mode == REMOTE_ID_SCAN_TARGET
+                                          ? "Remote ID Target"
+                                          : "Remote ID Scan",
+                                      TFT_WIDTH / 2, 16, 2);
+      #ifdef HAS_ILI9341
+        display_obj.touchToExit();
+      #endif
     #endif
   #endif
 
+  esp_netif_init();
+  esp_event_loop_create_default();
   esp_wifi_init(&cfg2);
   #ifdef HAS_IDF_3
     esp_wifi_set_country(&country);
@@ -566,17 +577,38 @@ void WiFiScan::renderRemoteIdGlobal() {
         snapshotRemoteIds(remote_id_snapshots, REMOTE_ID_CAPACITY);
     const RemoteIdLayout layout = remoteIdLayoutForDisplay(SCREEN_WIDTH, SCREEN_HEIGHT);
     const int16_t top = 34;
-    const int16_t contentHeight = SCREEN_HEIGHT - top;
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      const int16_t contentHeight = SCREEN_HEIGHT - top - 12;
+      display_obj.tft.setFreeFont(NULL);
+    #else
+      const int16_t contentHeight = SCREEN_HEIGHT - top;
+    #endif
     const int16_t legendHeight = layout == RemoteIdLayout::SplitListGrid ? 12 : 0;
     const int16_t listHeight = layout == RemoteIdLayout::SplitListGrid
                                    ? (contentHeight - legendHeight) / 2
                                    : contentHeight;
     display_obj.tft.fillRect(0, top, SCREEN_WIDTH, contentHeight, TFT_BLACK);
     display_obj.tft.setTextSize(1);
+    display_obj.tft.setTextWrap(false);
     display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
     display_obj.tft.setCursor(2, top + 2);
-    display_obj.tft.print("RID devices: " + String(recordCount) +
-                          " CH:" + String(set_channel));
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.tft.print("RID:" + String(recordCount) + " CH:" + String(set_channel));
+    #else
+      display_obj.tft.print("RID devices: " + String(recordCount) +
+                            " CH:" + String(set_channel));
+    #endif
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      if (recordCount == 0) {
+        display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        display_obj.tft.setCursor(2, top + 22);
+        display_obj.tft.print("WiFi NAN/Bcn + BLE");
+        display_obj.tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+        display_obj.tft.setCursor(2, top + 36);
+        display_obj.tft.print("Waiting drone RID...");
+      }
+      updateBuroScanFooter(millis(), "RID", (uint32_t)recordCount, "C:EXIT");
+    #endif
     const size_t rows = layout == RemoteIdLayout::Compact ? 5 :
                         static_cast<size_t>((listHeight - 14) / 10);
     const size_t first = recordCount > rows
@@ -592,14 +624,25 @@ void WiFiScan::renderRemoteIdGlobal() {
       display_obj.tft.setTextColor(rssiToColor(record->rssi), TFT_BLACK);
       String id = screenIdentifier(
           record->hasUasId ? String(record->uasId) : macToString(record->mac));
-      display_obj.tft.print(String(i) + ":" + String(record->rssi) +
-                            " [" + String(transports) + "] " + id);
+      String rowText = String(i) + ":" + String(record->rssi) +
+                       "[" + String(transports) + "]" + id;
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        display_obj.tft.print(rowText.substring(0, 21));
+      #else
+        display_obj.tft.print(String(i) + ":" + String(record->rssi) +
+                              " [" + String(transports) + "] " + id);
+      #endif
       y += 10;
     }
     if (first > 0) {
       display_obj.tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-      display_obj.tft.setCursor(SCREEN_WIDTH - 58, top + 2);
-      display_obj.tft.print("+" + String(first) + " older");
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        display_obj.tft.setCursor(SCREEN_WIDTH - 36, top + 2);
+        display_obj.tft.print("+" + String(first));
+      #else
+        display_obj.tft.setCursor(SCREEN_WIDTH - 58, top + 2);
+        display_obj.tft.print("+" + String(first) + " older");
+      #endif
     }
 
     if (layout == RemoteIdLayout::SplitListGrid) {
@@ -694,14 +737,24 @@ void WiFiScan::renderRemoteIdTarget() {
   if (!snapshotRemoteIdTarget(snapshot)) return;
   const RemoteIdRecord* record = &snapshot;
   #ifdef HAS_SCREEN
-    display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 34, TFT_BLACK);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextWrap(false);
+      display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, TFT_BLACK);
+      drawBuroScanHeader("RID TARGET", ("CH:" + String(set_channel)).c_str());
+    #else
+      display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 34, TFT_BLACK);
+    #endif
     display_obj.tft.setTextSize(1);
     display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
     int16_t y = 36;
     auto line = [&](const String& value, uint16_t color = TFT_WHITE) {
+      #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        if (y > 136) return;
+      #endif
       display_obj.tft.setCursor(2, y);
       display_obj.tft.setTextColor(color, TFT_BLACK);
-      display_obj.tft.print(value);
+      display_obj.tft.print(value.substring(0, 21));
       y += 11;
     };
     line(record->hasUasId ? "ID " + screenIdentifier(String(record->uasId))
@@ -754,6 +807,9 @@ void WiFiScan::renderRemoteIdTarget() {
             gps_obj.getLonInt() * 10, record->latitudeE7, record->longitudeE7);
         line("RANGE " + String(distance, 0) + "m  BRG " + String(bearing, 0), TFT_GREEN);
       }
+    #endif
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      updateBuroScanFooter(millis(), "PKT", (uint32_t)record->packetCount, "C:EXIT");
     #endif
   #endif
 }

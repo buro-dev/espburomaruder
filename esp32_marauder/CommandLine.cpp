@@ -96,7 +96,7 @@ void CommandLine::main(uint32_t currentTime) {
     Serial.print("> ");
 }
 
-LinkedList<String> CommandLine::parseCommand(String input, char* delim) {
+LinkedList<String> CommandLine::parseCommand(String input, const char* delim) {
   LinkedList<String> cmd_args;
 
   bool inQuote = false;
@@ -1597,10 +1597,10 @@ void CommandLine::runCommand(String input) {
     }
     else if (cmd_args.get(0) == BT_SPOOFAT_CMD) {
       int at_sw = this->argSearch(&cmd_args, "-t");
-      if (at_sw != -1) {
+      if (at_sw != -1 && this->checkValueExists(&cmd_args, at_sw)) {
         #ifdef HAS_BT
           int target_mac = cmd_args.get(at_sw + 1).toInt();
-          if (target_mac < airtags->size()) {
+          if (target_mac >= 0 && target_mac < airtags->size()) {
             for (int i = 0; i < airtags->size(); i++) {
               AirTag at = airtags->get(i);
               if (i == target_mac)
@@ -1621,9 +1621,9 @@ void CommandLine::runCommand(String input) {
       #ifdef HAS_NIMBLE_2
       int index_sw = this->argSearch(&cmd_args, "-t");
 
-      if (index_sw != -1) {
+      if (index_sw != -1 && this->checkValueExists(&cmd_args, index_sw)) {
         int targ_index = cmd_args.get(index_sw + 1).toInt();
-        if (targ_index < airtags->size()) {
+        if (targ_index >= 0 && targ_index < airtags->size()) {
           for (int x = 0; x < airtags->size(); x++) {
             AirTag new_atx = airtags->get(x);
             if (x != targ_index)
@@ -1820,11 +1820,11 @@ void CommandLine::runCommand(String input) {
       int port_sw = this->argSearch(&cmd_args, "-s");
 
       // Check they specified ip index
-      if (ip_sw != -1) {
+      if (ip_sw != -1 && this->checkValueExists(&cmd_args, ip_sw)) {
         int ip_index = cmd_args.get(ip_sw + 1).toInt();
 
         // Check provided index is in list
-        if (ip_index < ipList->size()) {
+        if (ip_index >= 0 && ip_index < ipList->size()) {
 
           // Full port scan
           if (all_sw != -1) {
@@ -2234,38 +2234,46 @@ void CommandLine::runCommand(String input) {
     }
   }
   else if (cmd_args.get(0) == SAVE_CMD) {
-    int ap_sw = this->argSearch(&cmd_args, "-a");
-    int st_sw = this->argSearch(&cmd_args, "-s");
+    #ifdef HAS_SD
+      int ap_sw = this->argSearch(&cmd_args, "-a");
+      int st_sw = this->argSearch(&cmd_args, "-s");
 
-    if (ap_sw != -1) {
-      #ifdef HAS_SCREEN
-        menu_function_obj.changeMenu(&menu_function_obj.saveAPsMenu);
-      #endif
-      wifi_scan_obj.RunSaveAPList(true);
-    }
-    else if (st_sw != -1) {
-      #ifdef HAS_SCREEN
-        menu_function_obj.changeMenu(&menu_function_obj.saveSSIDsMenu);
-      #endif
-      wifi_scan_obj.RunSaveSSIDList(true);
-    }
+      if (ap_sw != -1) {
+        #ifdef HAS_SCREEN
+          menu_function_obj.changeMenu(&menu_function_obj.saveAPsMenu);
+        #endif
+        wifi_scan_obj.RunSaveAPList(true);
+      }
+      else if (st_sw != -1) {
+        #ifdef HAS_SCREEN
+          menu_function_obj.changeMenu(&menu_function_obj.saveSSIDsMenu);
+        #endif
+        wifi_scan_obj.RunSaveSSIDList(true);
+      }
+    #else
+      Serial.println(F("SD storage not supported on this hardware"));
+    #endif
   }
   else if (cmd_args.get(0) == LOAD_CMD) {
-    int ap_sw = this->argSearch(&cmd_args, "-a");
-    int st_sw = this->argSearch(&cmd_args, "-s");
+    #ifdef HAS_SD
+      int ap_sw = this->argSearch(&cmd_args, "-a");
+      int st_sw = this->argSearch(&cmd_args, "-s");
 
-    if (ap_sw != -1) {
-      #ifdef HAS_SCREEN
-        menu_function_obj.changeMenu(&menu_function_obj.loadAPsMenu);
-      #endif
-      wifi_scan_obj.RunLoadAPList();
-    }
-    else if (st_sw != -1) {
-      #ifdef HAS_SCREEN
-        menu_function_obj.changeMenu(&menu_function_obj.loadSSIDsMenu);
-      #endif
-      wifi_scan_obj.RunLoadSSIDList();
-    }
+      if (ap_sw != -1) {
+        #ifdef HAS_SCREEN
+          menu_function_obj.changeMenu(&menu_function_obj.loadAPsMenu);
+        #endif
+        wifi_scan_obj.RunLoadAPList();
+      }
+      else if (st_sw != -1) {
+        #ifdef HAS_SCREEN
+          menu_function_obj.changeMenu(&menu_function_obj.loadSSIDsMenu);
+        #endif
+        wifi_scan_obj.RunLoadSSIDList();
+      }
+    #else
+      Serial.println(F("SD storage not supported on this hardware"));
+    #endif
   }
 
   // Add AP or station manually

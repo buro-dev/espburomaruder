@@ -175,7 +175,11 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   }
   p_scan->setScanCallbacks(&scan_callbacks, false);
   p_scan->clearResults();
-  p_scan->start(BLERP_SCAN_SECONDS);
+  #ifdef HAS_NIMBLE_2
+    p_scan->start(BLERP_SCAN_SECONDS * 1000, false, false);
+  #else
+    p_scan->start(BLERP_SCAN_SECONDS);
+  #endif
   #ifdef HAS_SCREEN
     drawActivity("Scanning BLE");
   #endif
@@ -391,6 +395,7 @@ void BlerpChecker::Stop() {
   NimBLEScan* p_scan = NimBLEDevice::getScan();
   if (p_scan != nullptr && p_scan->isScanning())
     p_scan->stop();
+  NimBLEDevice::deinit(true);
 
   state = BlerpState::IDLE;
 }

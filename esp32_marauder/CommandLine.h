@@ -244,7 +244,7 @@ const char PROGMEM HELP_FOOT[] = "==================================";
 class CommandLine {
   private:
     String getSerialInput();
-    LinkedList<String> parseCommand(String input, char* delim);
+    LinkedList<String> parseCommand(String input, const char* delim);
     String toLowerCase(String str);
     void filterAccessPoints(String filter);
     bool checkValueExists(LinkedList<String>* cmd_args_list, int index);

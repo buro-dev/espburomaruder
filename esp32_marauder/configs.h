@@ -3604,7 +3604,7 @@
   #undef HARDWARE_NAME
   #define HARDWARE_NAME "BURO - Modded by Burak"
   #undef MARAUDER_VERSION
-  #define MARAUDER_VERSION "v1.22.0-BURO"
+  #define MARAUDER_VERSION "v1.23.0-BURO"
 
   // Disable unused peripherals that would conflict with custom pins (e.g. SD_CS=4 vs JOY_SW=4)
   #ifdef HAS_SD
@@ -3689,14 +3689,14 @@
   // 5. BUZZER (PWM)
   #define BUZZER_PIN 18
 
-  // 6. BURO Cyber-Tactical RGB565 Palette
-  #define BURO_BG      0x0000 // Pure Black / Carbon
-  #define BURO_PANEL   0x10A2 // Dark Slate Panel
-  #define BURO_ORANGE  0xFD20 // Neon Orange (Primary Accent)
-  #define BURO_CYAN    0x07FF // Electric Cyan (Secondary / Clock / Lines)
-  #define BURO_GREEN   0x07E0 // Tactical Green (Active / OK)
-  #define BURO_MUTED   0x7BEF // Muted Gray (Inactive items)
-  #define BURO_ALERT   0xF800 // Red (Alert / Alarm)
+  // 6. BURO Matte Tactical RGB565 Palette (low-glare, high-contrast)
+  #define BURO_BG      0x0841 // Deep Obsidian (#08080A)
+  #define BURO_PANEL   0x18E4 // Matte Graphite (#181C20)
+  #define BURO_ORANGE  0xFB20 // Warm Amber (#FF6400)
+  #define BURO_CYAN    0x3D9B // Steel Teal (#38B2D8)
+  #define BURO_GREEN   0x2E8B // Emerald Sage (#28D058)
+  #define BURO_MUTED   0x8C71 // Cool Ash (#8C8E88)
+  #define BURO_ALERT   0xE1E5 // Coral Crimson (#E03C28)
 
   // 7. 128x160 Card Menu Geometry
   #undef STATUS_BAR_WIDTH
@@ -3705,6 +3705,8 @@
   #define BUTTON_SCREEN_LIMIT 6
   #undef BUTTON_ARRAY_LEN
   #define BUTTON_ARRAY_LEN 6
+  #undef GRAPH_VERT_LIM
+  #define GRAPH_VERT_LIM 72
 #endif
 
 #endif

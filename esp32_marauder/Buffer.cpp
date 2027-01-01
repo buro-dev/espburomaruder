@@ -5,6 +5,9 @@
 Buffer::Buffer(){
   bufA = (uint8_t*)malloc(BUF_SIZE);
   bufB = (uint8_t*)malloc(BUF_SIZE);
+  if (!bufA || !bufB) {
+    storageError = true;
+  }
 }
 
 void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
@@ -39,8 +42,7 @@ void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
 void Buffer::open(bool is_pcap){
   bufSizeA = 0;
   bufSizeB = 0;
-
-  bufSizeB = 0;
+  useA = true;
 
   writing = true;
 

@@ -181,7 +181,7 @@ void CsiMotionModel::addSample(const int8_t* bytes, size_t length, int8_t rssi,
   memcpy(previous_norm_, norm, carriers * sizeof(float));
   previous_carrier_count_ = carriers;
 
-  while (now_ms - window_started_ms_ >= 1000)
+  while (static_cast<int32_t>(now_ms - window_started_ms_) >= 1000)
     finishWindow(window_started_ms_ + 1000);
 }
 
@@ -258,10 +258,10 @@ void CsiMotionModel::finishWindow(uint32_t now_ms) {
 }
 
 void CsiMotionModel::tick(uint32_t now_ms, uint32_t accepted, uint32_t dropped) {
-  while (now_ms - window_started_ms_ >= 1000)
+  while (static_cast<int32_t>(now_ms - window_started_ms_) >= 1000)
     finishWindow(window_started_ms_ + 1000);
   if (!calibrated_ && calibration_window_count_ &&
-      now_ms - started_ms_ >= calibration_ms_)
+      static_cast<int32_t>(now_ms - started_ms_) >= static_cast<int32_t>(calibration_ms_))
     finishCalibration();
 
   const uint32_t elapsed = now_ms - last_tick_ms_;

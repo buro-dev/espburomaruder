@@ -47,6 +47,9 @@ void EvilPortal::setup() {
 
 void EvilPortal::cleanup() {
   this->ap_index = -1;
+  this->runServer = false;
+  this->name_received = false;
+  this->password_received = false;
 
   // Free the per-activation network resources so repeated Start/Stop cycles don't
   // leak: stop the DNS server (frees its UDP pcb) and tear down the SoftAP netif +
@@ -171,6 +174,36 @@ bool EvilPortal::setHtml() {
     File html_file;
   #endif
   if (!html_file) {
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      // Built-in fallback captive portal HTML for SD-less BURO S3 builds (Evil Portal & Karma)
+      static const char kBuroDefaultPortalHtml[] PROGMEM =
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Wi-Fi Sign In</title>"
+        "<style>body{background:#111;color:#eee;font-family:sans-serif;text-align:center;padding:24px}"
+        ".box{background:#1b1f24;border:1px solid #0ff;border-radius:10px;padding:18px;max-width:340px;margin:auto}"
+        "input{width:92%;padding:10px;margin:8px 0;border-radius:6px;border:1px solid #555;background:#0d1117;color:#fff}"
+        "button{background:#ff9900;color:#000;font-weight:bold;border:0;border-radius:6px;padding:10px 20px;cursor:pointer}</style>"
+        "</head><body><div class='box'><h2>Wi-Fi Login</h2>"
+        "<form action='/get' method='GET'>"
+        "<input type='text' name='email' placeholder='Username / Email' required><br>"
+        "<input type='password' name='password' placeholder='Password' required><br>"
+        "<button type='submit'>Connect</button>"
+        "</form></div></body></html>";
+      const size_t len = strlen_P(kBuroDefaultPortalHtml);
+      char* buf = static_cast<char*>(malloc(len + 1));
+      if (buf) {
+        memcpy_P(buf, kBuroDefaultPortalHtml, len);
+        buf[len] = '\0';
+        const bool ok = replacePortalHtml(buf, len);
+        free(buf);
+        if (ok) {
+          this->has_html = true;
+          Serial.println(F("[BURO] Using built-in captive portal HTML (no SD card)"));
+          return true;
+        }
+      }
+    #endif
     #ifdef HAS_SCREEN
       this->sendToDisplay("Could not find /" + this->target_html_name);
       this->sendToDisplay(F("Touch to exit..."));

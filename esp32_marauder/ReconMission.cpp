@@ -421,7 +421,8 @@ void ReconMission::recordUiEvent(char type, const uint8_t mac[6], int8_t rssi,
 
 void ReconMission::queueRepeat(char type, const uint8_t mac[6], int8_t rssi,
                                uint8_t channel) {
-  if (!running || (type == 'B') != (active_mode == ReconMode::BLE_RECON)) return;
+  const bool is_ble = (type == 'B' || type == 'I');
+  if (!running || is_ble != (active_mode == ReconMode::BLE_RECON)) return;
   portENTER_CRITICAL(&probe_queue_mux);
   if (repeat_gate.accept(mac, rssi, millis())) {
     ReconRepeatEvent event = {};
@@ -648,24 +649,35 @@ void ReconMission::drawDashboard(uint32_t current_time) {
       #endif
     }
     const uint16_t color = active_mode == ReconMode::WIFI_RECON ? TFT_MAGENTA : TFT_CYAN;
-    display_obj.tft.fillRect(0, 16, RECON_SCREEN_WIDTH, 16, color);
-    display_obj.tft.fillCircle(7, 24, 3, TFT_RED);
-    display_obj.tft.setFreeFont(NULL);
-    display_obj.tft.setTextSize(1);
-    display_obj.tft.setTextColor(TFT_BLACK, color);
-    display_obj.tft.drawCentreString(status, (RECON_SCREEN_WIDTH / 2) + 4, 20, 1);
+    #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+      display_obj.tft.fillRect(0, STATUS_BAR_WIDTH, RECON_SCREEN_WIDTH, 16, color);
+      display_obj.tft.fillCircle(5, STATUS_BAR_WIDTH + 8, 3, TFT_RED);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setTextWrap(false);
+      display_obj.tft.setTextColor(TFT_BLACK, color);
+      display_obj.tft.setCursor(11, STATUS_BAR_WIDTH + 4);
+      display_obj.tft.print(String(status).substring(0, 19));
+    #else
+      display_obj.tft.fillRect(0, 16, RECON_SCREEN_WIDTH, 16, color);
+      display_obj.tft.fillCircle(7, 24, 3, TFT_RED);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setTextColor(TFT_BLACK, color);
+      display_obj.tft.drawCentreString(status, (RECON_SCREEN_WIDTH / 2) + 4, 20, 1);
+    #endif
     while (display_obj.display_buffer->size()) display_obj.display_buffer->shift();
     #ifdef SCREEN_BUFFER
       while (display_obj.screen_buffer->size()) display_obj.screen_buffer->shift();
     #endif
 
-    #if RECON_SCREEN_HEIGHT < 160
+    #if defined(MARAUDER_CUSTOM_S3_OVERRIDE) || (RECON_SCREEN_HEIGHT < 160)
       const int16_t body_top = 34;
     #else
       const int16_t body_top = 48;
     #endif
     display_obj.tft.fillRect(0, body_top, RECON_SCREEN_WIDTH, RECON_SCREEN_HEIGHT - body_top, TFT_BLACK);
-    #if RECON_SCREEN_HEIGHT < 160
+    #if defined(MARAUDER_CUSTOM_S3_OVERRIDE) || (RECON_SCREEN_HEIGHT < 160)
       const int16_t graph_x = 4;
       const int16_t graph_y = body_top + 2;
       const int16_t graph_width = 54;
@@ -744,7 +756,13 @@ void ReconMission::drawDashboard(uint32_t current_time) {
     const uint8_t band_5_percent = band_total ? 100 - band_24_percent : 0;
     char band_label[20];
     snprintf(band_label, sizeof(band_label), "2G%u 5G%u", band_24_percent, band_5_percent);
-    #if RECON_SCREEN_HEIGHT >= 160
+    #if defined(MARAUDER_CUSTOM_S3_OVERRIDE) || (RECON_SCREEN_HEIGHT < 160)
+      if (active_mode == ReconMode::WIFI_RECON) {
+        display_obj.tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+        display_obj.tft.drawCentreString(band_label, graph_x + graph_width / 2,
+                                         graph_y + graph_height + 2, 1);
+      }
+    #elif RECON_SCREEN_HEIGHT >= 160
       if (active_mode == ReconMode::WIFI_RECON) {
         display_obj.tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
         display_obj.tft.drawCentreString(band_label, graph_x + graph_width / 2,
@@ -755,7 +773,7 @@ void ReconMission::drawDashboard(uint32_t current_time) {
     display_obj.tft.setTextSize(1);
     display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
     char line[34];
-    #if RECON_SCREEN_HEIGHT < 160
+    #if defined(MARAUDER_CUSTOM_S3_OVERRIDE) || (RECON_SCREEN_HEIGHT < 160)
       const int16_t stats_x = 63;
       if (active_mode == ReconMode::WIFI_RECON) {
         snprintf(line, sizeof(line), "AP  %lu", (unsigned long)ap_count);
@@ -911,7 +929,7 @@ void ReconMission::drawDashboard(uint32_t current_time) {
           }
         }
       #else
-        const int16_t event_y = RECON_SCREEN_HEIGHT - 32;
+        const int16_t event_y = RECON_SCREEN_HEIGHT - 44;
         display_obj.tft.drawFastHLine(5, event_y - 5, RECON_SCREEN_WIDTH - 10, TFT_DARKGREY);
         if (active_mode == ReconMode::WIFI_RECON && ui_relationship_head) {
           const UiRelationship& relationship =

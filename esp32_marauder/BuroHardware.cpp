@@ -4,26 +4,27 @@
 
 #include <FS.h>
 #include <WebServer.h>
+#include <esp_wifi.h>
 
 #define MPU6050_ADDR 0x68
 
 BuroHardware buro_hw;
 
 static const BuroTheme BURO_THEMES[4] = {
-  // 0: Cyber-Tactical (default requested palette)
-  { "Cyber-Tactical", BURO_BG, BURO_PANEL, BURO_ORANGE, BURO_CYAN,   BURO_GREEN, BURO_MUTED, BURO_ALERT },
-  // 1: Matrix Green
-  { "Matrix",         0x0000,  0x0180,     0x07E0,      0x05E0,      0x07FF,     0x3B06,     0xF800     },
-  // 2: Crimson Alert
-  { "Crimson",        0x0000,  0x1800,     0xF800,      0xFD20,      0x07E0,     0x7BEF,     0xFFE0     },
-  // 3: Ice Cyber
-  { "Ice Blue",       0x0000,  0x00C6,     0x07FF,      0x3C7F,      0x07E0,     0x7BEF,     0xF800     }
+  // 0: Tactical Slate (calm, high-contrast matte palette)
+  { "Tactical Slate", BURO_BG, BURO_PANEL, BURO_ORANGE, BURO_CYAN,   BURO_GREEN, BURO_MUTED, BURO_ALERT },
+  // 1: Phosphor Moss (muted olive-emerald instead of blinding green)
+  { "Phosphor Moss",  0x0861,  0x1142,     0x3669,      0x2D4B,      0x5F6E,     0x6BEB,     0xE1E5     },
+  // 2: Crimson Ops (deep garnet + warm sand)
+  { "Crimson Ops",    0x0821,  0x20C3,     0xE227,      0xD4AC,      0x3669,     0x8C71,     0xF945     },
+  // 3: Nordic Ice (glacier steel + mist frost)
+  { "Nordic Ice",     0x0862,  0x1925,     0x5DDF,      0x7DFC,      0x3E8D,     0x7C12,     0xE227     }
 };
 
 static const char* BURO_SPLASH_NAMES[3] = {
-  "BURO Tactical",
+  "Tactical Radar",
   "Cyber Shark",
-  "BURO Skull"
+  "Spec-Ops Skull"
 };
 
 uint8_t BuroHardware::decToBcd(uint8_t val) {
@@ -31,7 +32,10 @@ uint8_t BuroHardware::decToBcd(uint8_t val) {
 }
 
 uint8_t BuroHardware::bcdToDec(uint8_t val) {
-  return (uint8_t)(((val >> 4) * 10) + (val & 0x0F));
+  uint8_t hi = (val >> 4) & 0x0F;
+  uint8_t lo = val & 0x0F;
+  if (hi > 9 || lo > 9) return 255;
+  return (uint8_t)(hi * 10 + lo);
 }
 
 uint8_t BuroHardware::daysInMonth(uint16_t year, uint8_t month) {
@@ -44,13 +48,17 @@ uint8_t BuroHardware::daysInMonth(uint16_t year, uint8_t month) {
   return kDays[month - 1];
 }
 
-void BuroHardware::rtcWriteByte(uint8_t data) {
+void BuroHardware::rtcWriteByte(uint8_t data, bool release_dat) {
   pinMode(RTC_DAT, OUTPUT);
   for (uint8_t i = 0; i < 8; ++i) {
     digitalWrite(RTC_DAT, (data & 0x01) ? HIGH : LOW);
     delayMicroseconds(2);
     digitalWrite(RTC_CLK, HIGH);
     delayMicroseconds(2);
+    // Switch DAT to input before 8th falling edge on reads to prevent bus contention with DS1302
+    if (release_dat && i == 7) {
+      pinMode(RTC_DAT, INPUT);
+    }
     digitalWrite(RTC_CLK, LOW);
     delayMicroseconds(2);
     data >>= 1;
@@ -86,11 +94,25 @@ uint8_t BuroHardware::rtcReadReg(uint8_t cmd) {
   digitalWrite(RTC_CLK, LOW);
   digitalWrite(RTC_RST, HIGH);
   delayMicroseconds(4);
-  rtcWriteByte(cmd);
+  rtcWriteByte(cmd, true);
   uint8_t val = rtcReadByte();
   digitalWrite(RTC_RST, LOW);
   delayMicroseconds(4);
   return val;
+}
+
+bool BuroHardware::rtcReadBurst(uint8_t* out_regs, uint8_t count) {
+  if (!out_regs || count == 0) return false;
+  digitalWrite(RTC_CLK, LOW);
+  digitalWrite(RTC_RST, HIGH);
+  delayMicroseconds(4);
+  rtcWriteByte(0xBF, true);
+  for (uint8_t i = 0; i < count; ++i) {
+    out_regs[i] = rtcReadByte();
+  }
+  digitalWrite(RTC_RST, LOW);
+  delayMicroseconds(4);
+  return true;
 }
 
 static BuroDateTime s_cached_dt = {2026, 12, 24, 23, 0, 0};
@@ -181,40 +203,63 @@ bool BuroHardware::readTime(BuroDateTime& out) {
     return true;
   }
 
-  uint8_t sec_raw  = rtcReadReg(0x81);
-  uint8_t min_raw  = rtcReadReg(0x83);
-  uint8_t hour_raw = rtcReadReg(0x85);
-  uint8_t day_raw  = rtcReadReg(0x87);
-  uint8_t mon_raw  = rtcReadReg(0x89);
-  uint8_t yr_raw   = rtcReadReg(0x8D);
-
-  out.second = bcdToDec(sec_raw & 0x7F);
-  out.minute = bcdToDec(min_raw & 0x7F);
-  if (hour_raw & 0x80) {
-    uint8_t h = bcdToDec(hour_raw & 0x1F);
-    if (hour_raw & 0x20) {
-      if (h < 12) h += 12;
-    } else if (h == 12) {
-      h = 0;
-    }
-    out.hour = h;
-  } else {
-    out.hour = bcdToDec(hour_raw & 0x3F);
-  }
-  out.day   = bcdToDec(day_raw & 0x3F);
-  out.month = bcdToDec(mon_raw & 0x1F);
-  out.year  = (uint16_t)(2000 + bcdToDec(yr_raw));
-
-  if (out.second > 59 || out.minute > 59 || out.hour > 23 ||
-      out.month < 1 || out.month > 12 || out.year < 2000 || out.year > 2099 ||
-      out.day < 1 || out.day > daysInMonth(out.year, out.month)) {
+  uint8_t regs[7] = {0};
+  rtcReadBurst(regs, 7);
+  uint8_t sec_raw  = regs[0];
+  if (sec_raw & 0x80) {
     s_cached_dt_valid = false;
     return false;
   }
+  uint8_t min_raw  = regs[1];
+  uint8_t hour_raw = regs[2];
+  uint8_t day_raw  = regs[3];
+  uint8_t mon_raw  = regs[4];
+  uint8_t yr_raw   = regs[6];
+
+  uint8_t sec  = bcdToDec(sec_raw & 0x7F);
+  uint8_t minu = bcdToDec(min_raw & 0x7F);
+  uint8_t hr   = 255;
+  if (hour_raw & 0x80) {
+    uint8_t h = bcdToDec(hour_raw & 0x1F);
+    if (h <= 12) {
+      if (hour_raw & 0x20) {
+        if (h < 12) h += 12;
+      } else if (h == 12) {
+        h = 0;
+      }
+      hr = h;
+    }
+  } else {
+    hr = bcdToDec(hour_raw & 0x3F);
+  }
+  uint8_t dy = bcdToDec(day_raw & 0x3F);
+  uint8_t mo = bcdToDec(mon_raw & 0x1F);
+  uint8_t yr = bcdToDec(yr_raw);
+
+  if (sec > 59 || minu > 59 || hr > 23 ||
+      mo < 1 || mo > 12 || yr > 99 ||
+      dy < 1 || dy > daysInMonth((uint16_t)(2000 + yr), mo)) {
+    s_cached_dt_valid = false;
+    return false;
+  }
+  out.second = sec;
+  out.minute = minu;
+  out.hour   = hr;
+  out.day    = dy;
+  out.month  = mo;
+  out.year   = (uint16_t)(2000 + yr);
   s_cached_dt = out;
   s_cached_dt_valid = true;
   s_cached_dt_ms = now_ms;
   return true;
+}
+
+String BuroHardware::timeStringHHMM() {
+  BuroDateTime dt;
+  if (!readTime(dt)) return String("--:--");
+  char buf[6];
+  snprintf(buf, sizeof(buf), "%02u:%02u", dt.hour, dt.minute);
+  return String(buf);
 }
 
 void BuroHardware::setTime(const BuroDateTime& dt) {
@@ -348,12 +393,12 @@ button:hover{background:#ff9900;color:#000;border-color:#ff9900}
 <b>GYRO (d/s):</b> <span class="val" id="gyr">-</span><br>
 <b>TEMP:</b> <span class="val" id="tmp">-</span> C</div>
 <div class="card"><b>THEME</b><br>
-<button onclick="fetch('/api/theme?id=0')">Tactical</button>
-<button onclick="fetch('/api/theme?id=1')">Matrix</button>
+<button onclick="fetch('/api/theme?id=0')">Slate</button>
+<button onclick="fetch('/api/theme?id=1')">Moss</button>
 <button onclick="fetch('/api/theme?id=2')">Crimson</button>
 <button onclick="fetch('/api/theme?id=3')">Ice</button></div>
 <div class="card"><b>BOOT SPLASH</b><br>
-<button onclick="fetch('/api/splash?id=0')">Tactical</button>
+<button onclick="fetch('/api/splash?id=0')">Radar</button>
 <button onclick="fetch('/api/splash?id=1')">Shark</button>
 <button onclick="fetch('/api/splash?id=2')">Skull</button></div>
 <div class="card"><button onclick="fetch('/api/beep')">BUZZER TEST</button></div>
@@ -374,6 +419,8 @@ poll();setInterval(poll,1000);
 
 bool BuroHardware::startWebUI() {
   if (web_active) return true;
+  esp_wifi_set_promiscuous(false);
+  WiFi.softAPdisconnect(false);
   WiFi.disconnect(true);
   delay(50);
   if (!WiFi.mode(WIFI_AP)) return false;

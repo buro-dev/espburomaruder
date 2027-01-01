@@ -1,6 +1,6 @@
 {
   "name": "BURO Marauder S3",
-  "version": "v1.22.0-BURO",
+  "version": "v1.23.0-BURO",
   "home_assistant_domain": "esphome",
   "new_install_prompt_erase": true,
   "builds": [

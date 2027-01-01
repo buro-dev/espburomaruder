@@ -125,6 +125,16 @@ bool parseGeofenceNumber(const String& value, double& parsed) {
   parsed = strtod(value.c_str(), &end);
   return end != value.c_str() && *end == '\0' && isfinite(parsed);
 }
+
+#ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+// Soften item hue into calm matte brightness on 128x160 dark slate background.
+uint16_t buroDim565(uint16_t c) {
+  const uint16_t r = ((c >> 11) & 0x1F) * 6 / 16 + 4;
+  const uint16_t g = ((c >> 5) & 0x3F) * 6 / 16 + 8;
+  const uint16_t b = (c & 0x1F) * 6 / 16 + 4;
+  return (min((uint16_t)31, r) << 11) | (min((uint16_t)63, g) << 5) | min((uint16_t)31, b);
+}
+#endif
 }
 
 #ifdef HAS_MINI_SCREEN
@@ -168,7 +178,7 @@ void MenuFunctions::drawMiniMenuButton(int b, int x, bool selected, uint16_t tex
       display_obj.tft.print(this->menuLabelWindow(mini_node.name, text_offset));
       this->drawBuroScrollbar();
     } else {
-      uint16_t txt_col = is_setting_node ? color : th.muted;
+      uint16_t txt_col = is_setting_node ? color : buroDim565(color);
       display_obj.tft.setTextColor(txt_col, th.bg);
       display_obj.tft.setCursor(card_x + 11, row_y + 6);
       display_obj.tft.print(this->menuLabelWindow(mini_node.name, text_offset));
@@ -420,11 +430,17 @@ void MenuFunctions::main(uint32_t currentTime)
       buro_tools_rebuild_pending = false;
       uint16_t sel = buro_tools_restore_sel;
       this->buildBuroToolsMenu();
-      if (buroToolsMenu.list && buroToolsMenu.list->size() > 0) {
-        buroToolsMenu.selected = min(sel, (uint16_t)(buroToolsMenu.list->size() - 1));
-      }
       display_obj.tft.fillScreen(buro_hw.theme().bg);
       this->changeMenu(&buroToolsMenu, true);
+      if (buroToolsMenu.list && buroToolsMenu.list->size() > 0) {
+        uint16_t target_sel = min(sel, (uint16_t)(buroToolsMenu.list->size() - 1));
+        if (target_sel != buroToolsMenu.selected) {
+          buroToolsMenu.selected = target_sel;
+          uint16_t start_idx = (target_sel >= BUTTON_SCREEN_LIMIT) ? (target_sel + 1 - BUTTON_SCREEN_LIMIT) : 0;
+          this->buildButtons(&buroToolsMenu, start_idx);
+          this->displayCurrentMenu(start_idx);
+        }
+      }
       return;
     }
     if (BuroTools::active() != BURO_TOOL_NONE) {
@@ -540,9 +556,10 @@ void MenuFunctions::main(uint32_t currentTime)
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP_TARGETED) &&
       (wifi_scan_obj.currentScanMode != BT_ATTACK_BLERP_CHECK) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_MIMIC) &&
+      (wifi_scan_obj.currentScanMode != WIFI_PACKET_MONITOR) &&
 	  (wifi_scan_obj.currentScanMode != WIFI_ATTACK_FUNNY_BEACON) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_RICK_ROLL))
-    #if defined(MARAUDER_V8)
+    #if defined(MARAUDER_V8) || defined(HAS_CSI_MOTION)
       if (wifi_scan_obj.currentScanMode != WIFI_SCAN_CSI_MOTION)
     #endif
     display_obj.displayBuffer();
@@ -872,10 +889,20 @@ void MenuFunctions::main(uint32_t currentTime)
             (wifi_scan_obj.currentScanMode == WIFI_SCAN_CSI_MOTION) ||
             (wifi_scan_obj.currentScanMode == BT_SCAN_ANALYZER))
         {
+          #ifdef HAS_SCREEN
+            if (recon_obj.active())
+              recon_obj.stop();
+          #endif
           wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
 
           // Restore display state without full reinit to avoid screen flash
-          #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+          #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+            buro_hw.silenceBuzzer();
+            display_obj.tft.setFreeFont(NULL);
+            display_obj.tft.setTextSize(1);
+            display_obj.tft.setTextWrap(false);
+            display_obj.tft.fillScreen(buro_hw.theme().bg);
+          #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
             display_obj.tft.setRotation(SCREEN_ORIENTATION);
             display_obj.clearScreen();
           #else
@@ -1058,7 +1085,7 @@ void MenuFunctions::main(uint32_t currentTime)
                 this->buttonNotSelected(current_menu->selected - 1 - this->menu_start_index, current_menu->selected - 1);
             }
             // Loop to beginning
-            else {
+            else if (current_menu->list->size() > 1) {
               if (current_menu->selected >= BUTTON_SCREEN_LIMIT) {
                 current_menu->selected = 0;
                 this->buildButtons(current_menu);
@@ -1167,15 +1194,16 @@ void MenuFunctions::main(uint32_t currentTime)
                     this->buttonNotSelected(current_menu->selected + 1 - this->menu_start_index, current_menu->selected + 1);
                 }
                 // Loop to end
-                else {
+                else if (current_menu->list->size() > 0) {
                   current_menu->selected = current_menu->list->size() - 1;
                   if (current_menu->selected >= BUTTON_SCREEN_LIMIT) {
                     this->buildButtons(current_menu, current_menu->selected + 1 - BUTTON_SCREEN_LIMIT);
                     this->displayCurrentMenu(current_menu->selected + 1 - BUTTON_SCREEN_LIMIT);
+                  } else if (current_menu->list->size() > 1) {
+                    this->buttonSelected(current_menu->selected - this->menu_start_index, current_menu->selected);
+                    if (!current_menu->list->get(this->menu_start_index).selected || (current_menu->list->get(this->menu_start_index).icon == SETTINGS && current_menu->list->get(this->menu_start_index).color == TFTLIGHTGREY))
+                      this->buttonNotSelected(0, this->menu_start_index);
                   }
-                  this->buttonSelected(current_menu->selected, current_menu->selected);
-                  if (!current_menu->list->get(0).selected || (current_menu->list->get(0).icon == SETTINGS && current_menu->list->get(0).color == TFTLIGHTGREY))
-                    this->buttonNotSelected(0, this->menu_start_index);
                 }
               }
               else if ((wifi_scan_obj.currentScanMode == WIFI_PACKET_MONITOR) ||
@@ -1184,10 +1212,19 @@ void MenuFunctions::main(uint32_t currentTime)
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_PACKET_RATE) ||
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_RAW_CAPTURE) ||
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP) ||
+                      (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP_STA) ||
+                      (wifi_scan_obj.currentScanMode == WIFI_SCAN_PWN) ||
+                      (wifi_scan_obj.currentScanMode == WIFI_SCAN_PINESCAN) ||
+                      (wifi_scan_obj.currentScanMode == WIFI_SCAN_MULTISSID) ||
+                      (wifi_scan_obj.currentScanMode == WIFI_SCAN_SAE_COMMIT) ||
                       (wifi_scan_obj.currentScanMode == BT_SCAN_FLOCK) ||
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_PROBE) ||
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_DEAUTH) ||
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_SIG_STREN)) {
+                #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+                  settings_obj.saveSetting<bool>("ChanHop", false);
+                  wifi_scan_obj.channel_hop = false;
+                #endif
                 #ifndef HAS_DUAL_BAND
                   if (wifi_scan_obj.set_channel < 14)
                     wifi_scan_obj.changeChannel(wifi_scan_obj.set_channel + 1);
@@ -1283,10 +1320,19 @@ void MenuFunctions::main(uint32_t currentTime)
                 (wifi_scan_obj.currentScanMode == WIFI_SCAN_PACKET_RATE) ||
                 (wifi_scan_obj.currentScanMode == WIFI_SCAN_RAW_CAPTURE) ||
                 (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP) ||
+                (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP_STA) ||
+                (wifi_scan_obj.currentScanMode == WIFI_SCAN_PWN) ||
+                (wifi_scan_obj.currentScanMode == WIFI_SCAN_PINESCAN) ||
+                (wifi_scan_obj.currentScanMode == WIFI_SCAN_MULTISSID) ||
+                (wifi_scan_obj.currentScanMode == WIFI_SCAN_SAE_COMMIT) ||
                 (wifi_scan_obj.currentScanMode == BT_SCAN_FLOCK) ||
                 (wifi_scan_obj.currentScanMode == WIFI_SCAN_PROBE) ||
                 (wifi_scan_obj.currentScanMode == WIFI_SCAN_DEAUTH) ||
                 (wifi_scan_obj.currentScanMode == WIFI_SCAN_SIG_STREN)) {
+          #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+            settings_obj.saveSetting<bool>("ChanHop", false);
+            wifi_scan_obj.channel_hop = false;
+          #endif
           #ifndef HAS_DUAL_BAND
             if (wifi_scan_obj.set_channel > 1)
               wifi_scan_obj.changeChannel(wifi_scan_obj.set_channel - 1);
@@ -1324,6 +1370,26 @@ void MenuFunctions::main(uint32_t currentTime)
       #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
       if (this->isKeyPressed('/') || this->isKeyPressed('d') || this->isKeyPressed('D')) {
       #endif
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_PROBE) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP_STA) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_DEAUTH) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_EAPOL) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_RAW_CAPTURE) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_PACKET_RATE) ||
+            (wifi_scan_obj.currentScanMode == WIFI_PACKET_MONITOR) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_PWN) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_PINESCAN) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_MULTISSID) ||
+            (wifi_scan_obj.currentScanMode == WIFI_SCAN_SAE_COMMIT)) {
+          settings_obj.toggleSetting("ChanHop");
+          wifi_scan_obj.channel_hop = settings_obj.loadSetting<bool>("ChanHop");
+          buro_hw.tickScroll();
+          wifi_scan_obj.changeChannel(wifi_scan_obj.set_channel);
+        }
+        else
+        #endif
         #ifdef HAS_FACES_KEYBOARD
         if (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF &&
             wifi_scan_obj.currentScanMode != WIFI_CONNECTED) {
@@ -1355,12 +1421,22 @@ void MenuFunctions::main(uint32_t currentTime)
       #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
       if (this->isKeyPressed(',') || this->isKeyPressed('a') || this->isKeyPressed('A')) {
       #endif
-        #ifdef HAS_FACES_KEYBOARD
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF) ||
+            (wifi_scan_obj.currentScanMode == WIFI_CONNECTED) ||
+            (wifi_scan_obj.currentScanMode == OTA_UPDATE)) {
+          if (current_menu && current_menu->parentMenu != NULL) {
+            buro_hw.tickScroll();
+            this->changeMenu(current_menu->parentMenu, true);
+          }
+        }
+        #elif defined(HAS_FACES_KEYBOARD)
         if (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF &&
             wifi_scan_obj.currentScanMode != WIFI_CONNECTED) {
         #else
         if (wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF) {
         #endif
+        #ifndef MARAUDER_CUSTOM_S3_OVERRIDE
           #ifndef HAS_DUAL_BAND
             if (wifi_scan_obj.set_channel > 1)
               wifi_scan_obj.changeChannel(wifi_scan_obj.set_channel - 1);
@@ -1375,6 +1451,7 @@ void MenuFunctions::main(uint32_t currentTime)
             wifi_scan_obj.changeChannel(wifi_scan_obj.dual_band_channels[wifi_scan_obj.dual_band_channel_index]);
           #endif
         }
+        #endif
       }
       #endif
 
@@ -1529,6 +1606,15 @@ void MenuFunctions::updateStatusBar()
     int8_t mode_state = 0; // 0:idle(cyan), 1:scan(green), 2:attack/alert(red)
     uint8_t m = wifi_scan_obj.currentScanMode;
     if (m == WIFI_ATTACK_BEACON_SPAM || m == WIFI_ATTACK_BEACON_LIST ||
+        m == WIFI_ATTACK_CSA || m == WIFI_ATTACK_QUIET ||
+        m == WIFI_ATTACK_AP_SPAM || m == WIFI_ATTACK_SAE_COMMIT ||
+        m == WIFI_ATTACK_BAD_MSG || m == WIFI_ATTACK_BAD_MSG_TARGETED ||
+        m == WIFI_ATTACK_SLEEP || m == WIFI_ATTACK_SLEEP_TARGETED ||
+        m == WIFI_ATTACK_MIMIC || m == BT_ATTACK_SOUR_APPLE ||
+        m == BT_ATTACK_APPLE_JUICE || m == BT_ATTACK_SWIFTPAIR_SPAM ||
+        m == BT_ATTACK_SAMSUNG_SPAM || m == BT_ATTACK_GOOGLE_SPAM ||
+        m == BT_ATTACK_FLIPPER_SPAM || m == BT_ATTACK_SPAM_ALL ||
+        m == BT_SPOOF_AIRTAG || m == BT_ATTACK_BLERP_CHECK ||
         m == WIFI_ATTACK_RICK_ROLL || m == WIFI_ATTACK_DEAUTH ||
         m == WIFI_ATTACK_DEAUTH_MANUAL || m == WIFI_ATTACK_DEAUTH_TARGETED ||
         m == WIFI_ATTACK_AUTH || m == WIFI_ATTACK_FUNNY_BEACON) {
@@ -2486,7 +2572,12 @@ void MenuFunctions::buildFoxTargetList(FoxHuntListKind type, int context_ap) {
   Menu* menu = type == FoxHuntListKind::STATION_TARGETS ? &wifiStationMenu : &wifiAPMenu;
   menu->list->clear();
   menu->parentMenu = type == FoxHuntListKind::STATION_TARGETS ? &wifiAPMenu : &foxHuntMenu;
-  this->addNodes(menu, text09, TFTLIGHTGREY, 0, [this, menu]() { this->changeMenu(menu->parentMenu, true); });
+  this->addNodes(menu, text09, TFTLIGHTGREY, 0, [this, menu, type]() {
+    if (type == FoxHuntListKind::STATION_TARGETS)
+      buildFoxTargetList(FoxHuntListKind::APS_WITH_STATIONS);
+    else
+      this->changeMenu(menu->parentMenu, true);
+  });
   String sort_row = "Sort: " + String(foxSortLabel());
   this->addNodes(menu, sort_row.c_str(), TFTCYAN, 255, [this]() { buildFoxSortMenu(); });
   String filter_row = "Filter: " + String(foxFilterLabel());
@@ -2575,8 +2666,9 @@ void MenuFunctions::buildFoxTargetList(FoxHuntListKind type, int context_ap) {
       label = screenName(wifi_scan_obj.getMultiSSIDLabel(index));
       color = TFTORANGE;
     } else if (type == FoxHuntListKind::BLE_TARGETS) {
-      label = String(ble_devices->get(index).rssi) + " " + screenIdentifier(ble_devices->get(index).name);
-      color = rssiToMenuColor(ble_devices->get(index).rssi);
+      const BleDevice& dev = ble_devices->get(index);
+      label = String(dev.rssi) + " " + (dev.name.length() ? screenIdentifier(dev.name) : screenMac(macToString(dev.mac)));
+      color = rssiToMenuColor(dev.rssi);
     } else if (type == FoxHuntListKind::FINDMY_TARGETS) {
       label = String(airtags->get(index).rssi) + " " + screenMac(airtags->get(index).mac);
       color = TFTWHITE;
@@ -2585,7 +2677,7 @@ void MenuFunctions::buildFoxTargetList(FoxHuntListKind type, int context_ap) {
       color = TFTORANGE;
     } else if (type == FoxHuntListKind::IBEACON_TARGETS) {
       const BleDevice& device = ble_devices->get(index);
-      label = String(device.rssi) + " " + screenIdentifier(device.name);
+      label = String(device.rssi) + " " + (device.name.length() ? screenIdentifier(device.name) : screenMac(macToString(device.mac)));
       color = rssiToMenuColor(device.rssi);
     } else {
       const BleDevice& device = ble_devices->get(index);
@@ -2925,6 +3017,7 @@ void MenuFunctions::RunSetup()
   this->addNodes(&evilPortalMenu, text09, TFTLIGHTGREY, 0, [this]() {
     this->changeMenu(evilPortalMenu.parentMenu, true);
   });
+  #ifdef HAS_SD
   this->addNodes(&evilPortalMenu, "AP Config", TFTMAGENTA, SD_UPDATE, [this]() {
     if (evil_portal_obj.setAPFromConfig()) {
       attack_plan_scope = "AP Config";
@@ -2933,6 +3026,7 @@ void MenuFunctions::RunSetup()
     else
       this->changeMenu(&evilPortalMenu, true);
   });
+  #endif
   this->addNodes(&evilPortalMenu, "Access Points", TFTGREEN, BEACON_SNIFF, [this]() {
     this->changeMenu(&wifiAPMenu, true);
   });
@@ -4440,6 +4534,7 @@ void MenuFunctions::buildWiFiGeneralMenu()
     wifi_scan_obj.RunClearStations();
   });
   //#else // Mini EP HTML select
+    #ifdef HAS_SD
     this->addNodes(&wifiGeneralMenu, "Select EP HTML File", TFTCYAN, KEYBOARD_ICO, [this](){
       // Add the back button
       htmlMenu.list->clear();
@@ -4461,6 +4556,7 @@ void MenuFunctions::buildWiFiGeneralMenu()
       }
       this->changeMenu(&htmlMenu, true);
     });
+    #endif
 
     //#if (!defined(HAS_ILI9341) && defined(HAS_BUTTONS))
       miniKbMenu.parentMenu = &wifiGeneralMenu;
@@ -4700,7 +4796,7 @@ void MenuFunctions::buildWiFiGeneralMenu()
                   this->buildSavedWifiMenu(true);
                   this->changeMenu(&savedWifiMenu, true);
                 } else {
-                  wifi_scan_obj.currentScanMode = WIFI_SCAN_OFF;
+                  wifi_scan_obj.currentScanMode = connected ? WIFI_CONNECTED : WIFI_SCAN_OFF;
                   this->changeMenu(&wifiGeneralMenu, true);
                 }
               } else {
@@ -5172,19 +5268,25 @@ void MenuFunctions::buildBluetoothAttackMenu()
 
           // Clear nodes and add back button
           wifiAPMenu.list->clear();
-          this->addNodes(&wifiAPMenu, text09, TFT_LIGHTGREY, 0, [this]() {
+          this->addNodes(&wifiAPMenu, text09, TFTLIGHTGREY, 0, [this]() {
           this->changeMenu(wifiAPMenu.parentMenu, true);
         });
 
         // Add buttons for all airtags
-        // Find out how big our menu is going to be
+        // Create the menu nodes for all of the list items
+        if (airtags->size() == 0) {
+          this->addNodes(&wifiAPMenu, "No AirTags - Scan first", TFTORANGE, 255, []() {});
+        }
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+        int menu_limit = airtags->size();
+        #else
         int menu_limit;
         if (airtags->size() <= BUTTON_ARRAY_LEN)
           menu_limit = airtags->size();
         else
           menu_limit = BUTTON_ARRAY_LEN;
+        #endif
 
-        // Create the menu nodes for all of the list items
         for (int i = 0; i < menu_limit; i++) {
           const String label = screenMac(airtags->get(i).mac);
           this->addNodes(&wifiAPMenu, label.c_str(), TFTWHITE, BLUETOOTH, [this, i](){
@@ -5384,10 +5486,17 @@ void MenuFunctions::beginAttackPlan(const char* name, uint8_t scan_mode,
     extern LinkedList<AccessPoint>* access_points;
     for (int i = 0; i < access_points->size(); ++i) {
       AccessPoint ap = access_points->get(i);
-      ap.attack_scope = ap.selected
-          ? (target_kind == AttackTargetKind::DEAUTH_SCOPE
-              ? ATTACK_AP_SCOPE_BROADCAST : ATTACK_AP_SCOPE_ALL_STATIONS)
-          : ATTACK_AP_SCOPE_NONE;
+      if (!ap.selected) {
+        ap.attack_scope = ATTACK_AP_SCOPE_NONE;
+      } else if (target_kind == AttackTargetKind::DEAUTH_SCOPE) {
+        ap.attack_scope = ATTACK_AP_SCOPE_BROADCAST;
+      } else {
+        // Bad Msg / Assoc Sleep support broadcast fallback when AP has no
+        // scanned stations (e.g., user ran Scan APs instead of Scan AP/STA).
+        ap.attack_scope = (ap.stations && ap.stations->size() > 0)
+            ? ATTACK_AP_SCOPE_ALL_STATIONS
+            : ATTACK_AP_SCOPE_BROADCAST;
+      }
       access_points->set(i, ap);
     }
     buildAttackStationApPicker();
@@ -5407,10 +5516,12 @@ void MenuFunctions::buildAttackModeMenu() {
     buildAttackStationApPicker();
   });
 
-  if (attack_target_kind == AttackTargetKind::DEAUTH_SCOPE) {
+  if (attack_target_kind == AttackTargetKind::DEAUTH_SCOPE ||
+      attack_target_kind == AttackTargetKind::STATION_SCOPE) {
     this->addNodes(&attackModeMenu, "Broadcast", TFTRED, DEAUTH_SNIFF, [this]() {
       attack_target_mode = AttackTargetMode::BROADCAST;
-      attack_plan_scan_mode = WIFI_ATTACK_DEAUTH;
+      if (attack_target_kind == AttackTargetKind::DEAUTH_SCOPE)
+        attack_plan_scan_mode = WIFI_ATTACK_DEAUTH;
       wifi_scan_obj.dst_mac = "ff:ff:ff:ff:ff:ff";
       clearAttackStationsForAp(attack_active_ap_index);
       setAttackApScope(attack_active_ap_index, attack_target_mode);
@@ -5663,7 +5774,15 @@ void MenuFunctions::buildAttackReviewMenu() {
       startAttackPlan();
     });
   } else {
-    this->addNodes(&attackReviewMenu, "Select targets first", TFTORANGE, 255, []() {});
+    this->addNodes(&attackReviewMenu, "Select targets first", TFTORANGE, 255, [this]() {
+      if (attack_target_kind == AttackTargetKind::DEAUTH_SCOPE ||
+          attack_target_kind == AttackTargetKind::STATION_SCOPE)
+        buildAttackStationApPicker();
+      else if (attack_target_kind == AttackTargetKind::ACCESS_POINTS)
+        buildAttackApPicker();
+      else if (attack_target_kind == AttackTargetKind::SSIDS)
+        buildAttackSsidPicker();
+    });
   }
   this->changeMenu(&attackReviewMenu, true);
 }
@@ -5774,9 +5893,11 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
       });
       this->addNodes(menu, "Port Scan All", TFTMAGENTA, BEACON_LIST, [this]() {
         wifiIPMenu.list->clear();
+        wifiIPMenu.parentMenu = &wifiScannerMenu;
         this->addNodes(&wifiIPMenu, text09, TFTLIGHTGREY, 0, [this]() {
           this->changeMenu(wifiIPMenu.parentMenu, true);
         });
+        wifi_scan_obj.setNetworkInfo();
         for (int i = 0; i < ipList->size(); i++) {
           this->addNodes(&wifiIPMenu, ipList->get(i).toString().c_str(), TFTBLUE, 255, [this, i]() {
             Serial.println("Selected: " + ipList->get(i).toString());
@@ -5784,6 +5905,24 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
             display_obj.clearScreen();
             this->drawStatusBar();
             wifi_scan_obj.StartScan(WIFI_PORT_SCAN_ALL, TFT_BLUE);
+          });
+        }
+        if (ipList->size() == 0) {
+          if (wifi_scan_obj.gateway != IPAddress(0, 0, 0, 0)) {
+            String gw_label = String("GW: ") + wifi_scan_obj.gateway.toString();
+            this->addNodes(&wifiIPMenu, gw_label.c_str(), TFTGREEN, 255, [this]() {
+              wifi_scan_obj.current_scan_ip = wifi_scan_obj.gateway;
+              display_obj.clearScreen();
+              this->drawStatusBar();
+              wifi_scan_obj.StartScan(WIFI_PORT_SCAN_ALL, TFT_BLUE);
+            });
+          } else {
+            this->addNodes(&wifiIPMenu, "No IP - Join WiFi first", TFTORANGE, 255, []() {});
+          }
+          this->addNodes(&wifiIPMenu, "Run Ping Scan First", TFTCYAN, SCANNERS, [this]() {
+            display_obj.clearScreen();
+            this->drawStatusBar();
+            wifi_scan_obj.StartScan(WIFI_PING_SCAN, TFT_CYAN);
           });
         }
         this->changeMenu(&wifiIPMenu, true);
@@ -5855,6 +5994,13 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
         this->addNodes(&remoteIdMenu, text09, TFTLIGHTGREY, 0, [this]() {
           this->changeMenu(remoteIdMenu.parentMenu, true);
         });
+        if (wifi_scan_obj.remoteIdCount() == 0) {
+          this->addNodes(&remoteIdMenu, "No RID - Run Scan first", TFTORANGE, SCANNERS, [this]() {
+            display_obj.clearScreen();
+            this->drawStatusBar();
+            wifi_scan_obj.StartScan(REMOTE_ID_SCAN_ALL, TFT_CYAN);
+          });
+        }
         for (size_t i = 0; i < wifi_scan_obj.remoteIdCount(); ++i) {
           String label = wifi_scan_obj.remoteIdLabel(i);
           this->addNodes(&remoteIdMenu, label.c_str(), TFTCYAN, SCANNERS, [this, i]() {
@@ -5896,14 +6042,15 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
       this->addNodes(menu, "Channel Analyzer", TFTCYAN, PACKET_MONITOR, [this]() {
         display_obj.clearScreen();
         this->drawStatusBar();
-        this->renderGraphUI(WIFI_SCAN_CHAN_ANALYZER);
         wifi_scan_obj.StartScan(WIFI_SCAN_CHAN_ANALYZER, TFT_CYAN);
+        this->renderGraphUI(WIFI_SCAN_CHAN_ANALYZER);
       });
       this->addNodes(menu, "Channel Summary", TFTORANGE, PACKET_MONITOR, [this]() {
         display_obj.clearScreen();
         this->drawStatusBar();
-        this->renderGraphUI(WIFI_SCAN_CHAN_ACT);
         wifi_scan_obj.StartScan(WIFI_SCAN_CHAN_ACT, TFT_CYAN);
+        this->renderGraphUI(WIFI_SCAN_CHAN_ACT);
+        wifi_scan_obj.drawChannelLine();
       });
       this->addNodes(menu, text_table1[58], TFTWHITE, PACKET_MONITOR, [this]() {
         display_obj.clearScreen();
@@ -6061,6 +6208,25 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
                         AttackTargetKind::ACCESS_POINTS);
       });
       this->addNodes(menu, "Karma", TFTORANGE, KEYBOARD_ICO, [this]() {
+        #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+          if (probe_req_ssids->size() == 0) {
+            const BuroTheme& th = buro_hw.theme();
+            display_obj.tft.fillScreen(th.bg);
+            display_obj.tft.drawRoundRect(6, 44, SCREEN_WIDTH - 12, 68, 5, th.accent);
+            display_obj.tft.setFreeFont(NULL);
+            display_obj.tft.setTextSize(1);
+            display_obj.tft.setTextColor(th.accent, th.bg);
+            display_obj.tft.drawCentreString("NO PROBES FOUND!", SCREEN_WIDTH / 2, 58, 1);
+            display_obj.tft.setTextColor(TFT_WHITE, th.bg);
+            display_obj.tft.drawCentreString("Run Sniff Probes", SCREEN_WIDTH / 2, 76, 1);
+            display_obj.tft.setTextColor(th.muted, th.bg);
+            display_obj.tft.drawCentreString("WiFi > Sniffers", SCREEN_WIDTH / 2, 92, 1);
+            buro_hw.beep(1000, 120);
+            delay(1600);
+            this->changeMenu(&wifiAttackMenu, true);
+            return;
+          }
+        #endif
         attack_plan_name = "Karma";
         attack_plan_scope = "";
         attack_plan_scan_mode = WIFI_SCAN_EVIL_PORTAL;
@@ -6190,6 +6356,9 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
               this->changeMenu(&iBeaconInfoMenu, true);
             });
           }
+          if (iBeaconMenu.list->size() == 1) {
+            this->addNodes(&iBeaconMenu, "No iBeacons - Sniff first", TFTORANGE, 255, []() {});
+          }
           this->changeMenu(&iBeaconMenu, true);
         });
         this->addNodes(menu, "FindMy Monitor", TFTWHITE, BLUETOOTH_SNIFF, [this]() {
@@ -6205,8 +6374,8 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
         this->addNodes(menu, "Bluetooth Analyzer", TFTCYAN, PACKET_MONITOR, [this]() {
           display_obj.clearScreen();
           this->drawStatusBar();
-          this->renderGraphUI(BT_SCAN_ANALYZER);
           wifi_scan_obj.StartScan(BT_SCAN_ANALYZER, TFT_CYAN);
+          this->renderGraphUI(BT_SCAN_ANALYZER);
         });
         this->addNodes(menu, "Flock Sniff", TFTORANGE, FLOCK, [this]() {
           display_obj.clearScreen();
@@ -6254,9 +6423,11 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
           });
         }
       #endif
-      this->addNodes(menu, "Save/Load Files", TFTCYAN, SD_UPDATE, [this]() {
-        this->changeMenu(&saveFileMenu, true);
-      });
+      #ifdef HAS_SD
+        this->addNodes(menu, "Save/Load Files", TFTCYAN, SD_UPDATE, [this]() {
+          this->changeMenu(&saveFileMenu, true);
+        });
+      #endif
       #ifndef HAS_MINI_SCREEN
         this->addNodes(menu, "Brightness", TFTYELLOW, BRIGHTNESS, [this]() {
           this->brightnessMode();
@@ -6270,9 +6441,11 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
       this->addNodes(menu, text08, TFTBLUE, SETTINGS, [this]() {
         this->changeMenu(&settingsMenu, true);
       });
-      this->addNodes(menu, "Geofences", TFTGREEN, GPS_MENU, [this]() {
-        this->buildGeofenceMenu();
-      });
+      #ifdef HAS_GPS
+        this->addNodes(menu, "Geofences", TFTGREEN, GPS_MENU, [this]() {
+          this->buildGeofenceMenu();
+        });
+      #endif
       #ifdef HAS_SD
         if (sd_obj.supported) {
           sdDeleteMenu.parentMenu = &deviceMenu;
@@ -6388,10 +6561,12 @@ float MenuFunctions::graphScaleCheck(const int16_t array[SCREEN_WIDTH]) {
 float MenuFunctions::graphScaleCheckSmall(const uint8_t array[CHAN_PER_PAGE]) {
   uint8_t maxValue = 0;
 
-  // Iterate through the array to find the highest value
-  for (uint8_t i = 0; i < CHAN_PER_PAGE; i++) {
-    if (array[i] > maxValue) {
-      maxValue = array[i];
+  // Inspect active page window (and fallback over MAX_CHANNEL) so page 2 scales properly
+  const int base_idx = max(0, (int)((wifi_scan_obj.activity_page - 1) * CHAN_PER_PAGE));
+  for (int i = 0; i < CHAN_PER_PAGE; i++) {
+    int idx = base_idx + i;
+    if (idx < MAX_CHANNEL && array[idx] > maxValue) {
+      maxValue = array[idx];
     }
   }
 
@@ -6405,19 +6580,50 @@ float MenuFunctions::graphScaleCheckSmall(const uint8_t array[CHAN_PER_PAGE]) {
 }
 
 void MenuFunctions::drawMaxLine(int16_t value, uint16_t color) {
-  display_obj.tft.drawLine(0, TFT_HEIGHT - (value * this->_graph_scale), TFT_WIDTH, TFT_HEIGHT - (value * this->_graph_scale), color);
-  display_obj.tft.setCursor(0, TFT_HEIGHT - (value * this->_graph_scale));
-  display_obj.tft.setTextColor(color, TFT_BLACK);
-  display_obj.tft.setTextSize(1);
-  display_obj.tft.println((String)(value / BASE_MULTIPLIER));
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int16_t y_bot = SCREEN_HEIGHT - 14;
+    int16_t scaled = (int16_t)(value * this->_graph_scale);
+    if (scaled > GRAPH_VERT_LIM) scaled = GRAPH_VERT_LIM;
+    int16_t y_line = y_bot - scaled;
+    display_obj.tft.drawLine(0, y_line, SCREEN_WIDTH, y_line, color);
+    display_obj.tft.setFreeFont(NULL);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.setTextColor(color, TFT_BLACK);
+    String lbl = String(value / BASE_MULTIPLIER);
+    int16_t lx = SCREEN_WIDTH - ((int16_t)lbl.length() * 6) - 2;
+    int16_t ly = (y_line > 74) ? (y_line - 9) : (y_line + 2);
+    display_obj.tft.setCursor(lx, ly);
+    display_obj.tft.print(lbl);
+  #else
+    display_obj.tft.drawLine(0, TFT_HEIGHT - (value * this->_graph_scale), TFT_WIDTH, TFT_HEIGHT - (value * this->_graph_scale), color);
+    display_obj.tft.setCursor(0, TFT_HEIGHT - (value * this->_graph_scale));
+    display_obj.tft.setTextColor(color, TFT_BLACK);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.println((String)(value / BASE_MULTIPLIER));
+  #endif
 }
 
 void MenuFunctions::drawMaxLine(uint8_t value, uint16_t color) {
-  //display_obj.tft.drawLine(0, TFT_HEIGHT - (value * this->_graph_scale), TFT_WIDTH, TFT_HEIGHT - (value * this->_graph_scale), color);
-  display_obj.tft.setCursor(0, TFT_HEIGHT - (value * this->_graph_scale));
-  display_obj.tft.setTextColor(color, TFT_BLACK);
-  display_obj.tft.setTextSize(1);
-  display_obj.tft.println((String)value);
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int16_t y_bot = SCREEN_HEIGHT - 14;
+    int16_t scaled = (int16_t)(value * this->_graph_scale);
+    if (scaled > GRAPH_VERT_LIM) scaled = GRAPH_VERT_LIM;
+    int16_t y_line = y_bot - scaled;
+    display_obj.tft.setFreeFont(NULL);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.setTextColor(color, TFT_BLACK);
+    String lbl = String(value);
+    int16_t lx = SCREEN_WIDTH - ((int16_t)lbl.length() * 6) - 2;
+    int16_t ly = (y_line > 74) ? (y_line - 9) : (y_line + 2);
+    display_obj.tft.setCursor(lx, ly);
+    display_obj.tft.print(lbl);
+  #else
+    //display_obj.tft.drawLine(0, TFT_HEIGHT - (value * this->_graph_scale), TFT_WIDTH, TFT_HEIGHT - (value * this->_graph_scale), color);
+    display_obj.tft.setCursor(0, TFT_HEIGHT - (value * this->_graph_scale));
+    display_obj.tft.setTextColor(color, TFT_BLACK);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.println((String)value);
+  #endif
 }
 
 void MenuFunctions::drawGraphSmall(uint8_t *values) {
@@ -6427,7 +6633,31 @@ void MenuFunctions::drawGraphSmall(uint8_t *values) {
   int bar_width = SCREEN_WIDTH / (CHAN_PER_PAGE * 2);
   //display_obj.tft.fillRect(0, TFT_HEIGHT / 2 + 1, SCREEN_WIDTH, (TFT_HEIGHT / 2) + 1, TFT_BLACK);
 
-  #ifndef HAS_DUAL_BAND
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int16_t y_bot = SCREEN_HEIGHT - 14;
+    const int16_t y_top = y_bot - GRAPH_VERT_LIM;
+    const BuroTheme& th = buro_hw.theme();
+    display_obj.tft.setFreeFont(NULL);
+    display_obj.tft.setTextSize(1);
+    for (int i = 1; i < CHAN_PER_PAGE + 1; i++) {
+      int targ_val = i + (CHAN_PER_PAGE * (wifi_scan_obj.activity_page - 1)) - 1;
+      int x_mult = (i * 2) - 1;
+      int x_coord = (SCREEN_WIDTH / (CHAN_PER_PAGE * 2)) * (x_mult - 1);
+
+      if (values[targ_val] > maxValue) {
+        maxValue = values[targ_val];
+      }
+
+      int16_t bar_h = (int16_t)(values[targ_val] * this->_graph_scale);
+      if (bar_h > GRAPH_VERT_LIM) bar_h = GRAPH_VERT_LIM;
+      display_obj.tft.fillRect(x_coord, y_top, bar_width, GRAPH_VERT_LIM + 1, TFT_BLACK);
+      if (bar_h > 0)
+        display_obj.tft.fillRect(x_coord, y_bot - bar_h, bar_width, bar_h, th.secondary);
+
+      if (x_coord >= 2)
+        display_obj.tft.drawLine(x_coord - 2, 58, x_coord - 2, y_bot, th.panel);
+    }
+  #elif !defined(HAS_DUAL_BAND)
     for (int i = 1; i < CHAN_PER_PAGE + 1; i++) {
       int targ_val = i + (CHAN_PER_PAGE * (wifi_scan_obj.activity_page - 1)) - 1;
       int x_mult = (i * 2) - 1;
@@ -6473,6 +6703,39 @@ void MenuFunctions::drawGraph(int16_t *values) {
     int width = SCREEN_WIDTH;
   #endif
 
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const int16_t y_bot = SCREEN_HEIGHT - 14;
+    const int16_t y_top = y_bot - GRAPH_VERT_LIM;
+    const BuroTheme& th = buro_hw.theme();
+    display_obj.tft.setFreeFont(NULL);
+    display_obj.tft.setTextSize(1);
+    int16_t maxValue = 0;
+    int total = 0;
+    for (int i = width - 1; i >= 0; i--) {
+      if (values[i] >= 0) {
+        total += values[i];
+        if (values[i] > maxValue)
+          maxValue = values[i];
+        int16_t bar_h = (int16_t)(values[i] * this->_graph_scale);
+        if (bar_h > GRAPH_VERT_LIM) bar_h = GRAPH_VERT_LIM;
+        display_obj.tft.drawLine(i, y_bot, i, y_top, TFT_BLACK);
+        if (bar_h > 0)
+          display_obj.tft.drawLine(i, y_bot, i, y_bot - bar_h, th.secondary);
+      }
+      else {
+        int16_t ch_val = values[i] * -1;
+        display_obj.tft.drawLine(i, y_bot, i, y_top, TFT_BLACK);
+        display_obj.tft.drawLine(i, y_bot, i, y_top, th.alert);
+        display_obj.tft.setCursor((i + 12 <= SCREEN_WIDTH) ? i : (SCREEN_WIDTH - 12), y_top + 1);
+        display_obj.tft.setTextColor(TFT_BLACK, th.alert);
+        display_obj.tft.print((String)ch_val);
+      }
+    }
+    this->drawMaxLine(maxValue, th.ok);
+    this->drawMaxLine((int16_t)(total / width), th.accent);
+    return;
+  #else
+
   int16_t maxValue = 0;
   int total = 0;
   for (int i = width - 1; i >= 0; i--) {
@@ -6510,10 +6773,38 @@ void MenuFunctions::drawGraph(int16_t *values) {
 
   this->drawMaxLine(maxValue, TFT_GREEN); // Draw max
   this->drawMaxLine((int16_t)(total / TFT_WIDTH), TFT_ORANGE); // Draw average
+  #endif
 }
 
 void MenuFunctions::renderGraphUI(uint8_t scan_mode) {
   display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  #ifdef MARAUDER_CUSTOM_S3_OVERRIDE
+    const BuroTheme& th = buro_hw.theme();
+    const int16_t y_bot = SCREEN_HEIGHT - 14;
+    const int16_t y_axis = y_bot - GRAPH_VERT_LIM - 1;
+    display_obj.tft.fillRect(0, 34, SCREEN_WIDTH, SCREEN_HEIGHT - 46, TFT_BLACK);
+    display_obj.tft.setFreeFont(NULL);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.setCursor(2, 36);
+    display_obj.tft.setTextColor(th.ok, TFT_BLACK);
+    display_obj.tft.print("MAX ");
+    display_obj.tft.setTextColor(th.accent, TFT_BLACK);
+    display_obj.tft.print("AVG ");
+    if (scan_mode != BT_SCAN_ANALYZER) {
+      display_obj.tft.setTextColor(th.alert, TFT_BLACK);
+      display_obj.tft.print("CH ");
+    }
+    display_obj.tft.setTextColor(th.secondary, TFT_BLACK);
+    if (scan_mode == BT_SCAN_ANALYZER)
+      display_obj.tft.print("BLE/" + String(BANNER_TIME) + "ms");
+    else if (scan_mode == WIFI_SCAN_CHAN_ACT)
+      display_obj.tft.print("U/D:PG");
+    else
+      display_obj.tft.print("PKT/" + String(BANNER_TIME) + "ms");
+    display_obj.tft.drawFastHLine(0, y_axis, SCREEN_WIDTH, th.muted);
+    this->drawBuroFooter("[U/D] CH", "[O] EXIT");
+    return;
+  #endif
   #ifdef MARAUDER_POOM
     display_obj.tft.fillRect(0, STATUS_BAR_WIDTH, SCREEN_WIDTH,
                              SCREEN_HEIGHT - GRAPH_VERT_LIM - STATUS_BAR_WIDTH - 1,
@@ -6671,7 +6962,7 @@ void MenuFunctions::buildButtons(Menu *menu, int starting_index, const char* but
                                   TFT_LIGHTGREY,
                                   TFT_BLACK,
                                   TFT_BLACK,
-                                  "Chicken",
+                                  (char*)"Chicken",
                                   1);
   }
 }
@@ -7056,27 +7347,25 @@ void MenuFunctions::drawBuroClockScreen(bool full_redraw) {
   };
 
   char buf[12];
-  // HH : MM : SS
+  // HH : MM : SS (clean spacing so colon dots never touch rounded field boxes)
   snprintf(buf, sizeof(buf), "%02u", buro_edit_dt.hour);
-  drawField(6, 36, 32, 24, buf, 0, 2);
+  drawField(4, 36, 30, 24, buf, 0, 2);
 
-  tft.setTextSize(2);
-  tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  tft.drawString(":", 40, 40, 1);
+  tft.fillRect(38, 43, 3, 3, TFT_CYAN);
+  tft.fillRect(38, 51, 3, 3, TFT_CYAN);
 
   snprintf(buf, sizeof(buf), "%02u", buro_edit_dt.minute);
-  drawField(48, 36, 32, 24, buf, 1, 2);
+  drawField(46, 36, 30, 24, buf, 1, 2);
 
-  tft.setTextSize(2);
-  tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  tft.drawString(":", 82, 40, 1);
+  tft.fillRect(80, 43, 3, 3, TFT_CYAN);
+  tft.fillRect(80, 51, 3, 3, TFT_CYAN);
 
   snprintf(buf, sizeof(buf), "%02u", buro_edit_dt.second);
-  tft.fillRoundRect(90, 36, 32, 24, 3, TFT_BLACK);
-  tft.drawRoundRect(90, 36, 32, 24, 3, TFT_DARKGREY);
+  tft.fillRoundRect(88, 36, 30, 24, 3, TFT_BLACK);
+  tft.drawRoundRect(88, 36, 30, 24, 3, TFT_DARKGREY);
   tft.setTextSize(2);
   tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-  tft.drawCentreString(buf, 106, 40, 1);
+  tft.drawCentreString(buf, 103, 40, 1);
 
   // DD / MM / YYYY
   snprintf(buf, sizeof(buf), "%02u", buro_edit_dt.day);
@@ -7376,6 +7665,8 @@ void MenuFunctions::handleBuroToolsScreen(uint32_t currentTime) {
         BuroMpuData d;
         if (!buro_hw.readMpu(d)) {
           display_obj.tft.fillScreen(TFT_BLACK);
+          display_obj.tft.setFreeFont(NULL);
+          display_obj.tft.setTextSize(1);
           display_obj.tft.setTextColor(TFT_RED, TFT_BLACK);
           display_obj.tft.drawCentreString("MPU6050 ERROR!", SCREEN_WIDTH / 2, 72, 1);
           buro_hw.beep(600, 180);
