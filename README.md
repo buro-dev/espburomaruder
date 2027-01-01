@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-v1.22.0--BURO-ff9900?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.22.2--BURO-ff9900?style=flat-square" />
   <img alt="Platform" src="https://img.shields.io/badge/platform-ESP32--S3%20%7C%20M5Stack%20%7C%20CYD-00ffff?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-00e676?style=flat-square" />
   <a href="https://buro-dev.github.io/espburomaruder/"><img alt="Web Flasher" src="https://img.shields.io/badge/Web%20Flasher-Live-ff9900?style=flat-square" /></a>
@@ -97,42 +97,223 @@ Tarayıcıdan (Chrome / Edge) tek tıkla yüklemek için:
 
 ## BURO Full S3 Pin Şeması
 
+Toplam **18 benzersiz GPIO** kullanılır (**0 çakışma**). Tüm `TFT_eSPI` pinleri `User_Setup_custom_s3.h` ile birebir eşleşir; `SD`, `GPS`, `Battery` ve `NeoPixel` bu özel S3 yapısında pin çakışmasını önlemek için devre dışıdır (`SD_CS = -1`, `JOY_SW = 4`).
+
+### 1. Görsel Bağlantı Diyagramı (Mermaid)
+
 ```mermaid
 flowchart LR
-  S3["ESP32-S3"]
+  subgraph ESP["ESP32-S3 DevKit (240 MHz)"]
+    direction TB
+    P10["GPIO 10 (HSPI CS)"]
+    P9["GPIO 9 (RST)"]
+    P8["GPIO 8 (DC/A0)"]
+    P11["GPIO 11 (HSPI MOSI)"]
+    P12["GPIO 12 (HSPI SCLK)"]
+    P3V["3.3V (Gercek)"]
+    PGND["GND (Ortak)"]
 
-  subgraph TFT["1.8 inch ST7735 (SPI 128x160)"]
-    T1["CS: 10 | RST: 9 | DC: 8"]
-    T2["MOSI: 11 | SCLK: 12 | BL: 3.3V"]
+    P5["GPIO 5 (Sanal 3.3V)"]
+    P1["GPIO 1 (ADC1_CH0)"]
+    P2["GPIO 2 (ADC1_CH1)"]
+    P4["GPIO 4 (INPUT_PULLUP)"]
+
+    P13["GPIO 13 (Sanal 3.3V)"]
+    P6["GPIO 6 (I2C SDA)"]
+    P7["GPIO 7 (I2C SCL)"]
+
+    P3["GPIO 3 (Sanal 3.3V)"]
+    P20["GPIO 20 (Sanal GND)"]
+    P15["GPIO 15 (CLK)"]
+    P16["GPIO 16 (DAT)"]
+    P17["GPIO 17 (RST/CE)"]
+
+    P18["GPIO 18 (PWM / tone)"]
   end
 
-  subgraph JOY["Analog Joystick"]
-    J1["VCC: 5 HIGH | SW: 4 PULLUP"]
-    J2["X: 1 ADC | Y: 2 ADC"]
+  subgraph TFT["1.8 inch ST7735 TFT (SPI 128x160 @ 20 MHz)"]
+    T_CS["CS"]
+    T_RST["RESET"]
+    T_DC["DC / A0"]
+    T_MOSI["SDA / MOSI"]
+    T_SCLK["SCL / SCLK"]
+    T_VCC["VCC + BL (LED)"]
+    T_GND["GND"]
   end
 
-  subgraph MPU["MPU6050 (I2C 0x68)"]
-    M1["VCC: 13 HIGH | GND: Common"]
-    M2["SDA: 6 | SCL: 7 (400 kHz)"]
+  subgraph JOY["Analog Joystick (12-bit ADC)"]
+    J_VCC["+5V / VCC"]
+    J_X["VRX (Sol/Sag)"]
+    J_Y["VRY (Yukari/Asagi)"]
+    J_SW["SW (Orta Tus)"]
+    J_GND["GND"]
   end
 
-  subgraph RTC["DS1302 RTC (3-Wire)"]
-    R1["VCC: 3 HIGH | GND: 20 LOW"]
-    R2["CLK: 15 | DAT: 16 | RST: 17"]
+  subgraph MPU["MPU6050 (I2C 0x68 @ 400 kHz)"]
+    M_VCC["VCC"]
+    M_SDA["SDA"]
+    M_SCL["SCL"]
+    M_GND["GND"]
   end
 
-  subgraph BUZ["Buzzer (PWM)"]
-    B1["+ : GPIO 18 | - : GND"]
+  subgraph RTC["DS1302 RTC (3-Wire Bit-Bang)"]
+    R_VCC["VCC"]
+    R_GND["GND"]
+    R_CLK["CLK / SCLK"]
+    R_DAT["DAT / I-O"]
+    R_RST["RST / CE"]
   end
 
-  S3 --> TFT
-  S3 --> JOY
-  S3 --> MPU
-  S3 --> RTC
-  S3 --> BUZ
+  subgraph BUZ["Pasif Buzzer"]
+    B_POS["(+) Sinyal"]
+    B_NEG["(-) GND"]
+  end
+
+  P10 -->|SPI CS| T_CS
+  P9  -->|Reset| T_RST
+  P8  -->|D/C| T_DC
+  P11 -->|MOSI| T_MOSI
+  P12 -->|SCLK| T_SCLK
+  P3V -->|3.3V| T_VCC
+  PGND --> T_GND
+
+  P5  -->|HIGH| J_VCC
+  P1  -->|ADC1| J_X
+  P2  -->|ADC1| J_Y
+  P4  -->|LOW Aktif| J_SW
+  PGND --> J_GND
+
+  P13 -->|HIGH| M_VCC
+  P6  -->|I2C SDA| M_SDA
+  P7  -->|I2C SCL| M_SCL
+  PGND --> M_GND
+
+  P3  -->|HIGH| R_VCC
+  P20 -->|LOW| R_GND
+  P15 -->|CLK| R_CLK
+  P16 <-->|I/O| R_DAT
+  P17 -->|CE| R_RST
+
+  P18 -->|PWM| B_POS
+  PGND --> B_NEG
 ```
 
-> **Donanım Notu:** `GPIO 20` ESP32-S3'te dahili **USB D+** hattıdır. `RTC_GND=20` kullanırken kartı UART köprüsü (CH340/CP2102) üzerinden programlayın.
+### 2. Hızlı ASCII Kablolama Şeması
+
+```text
+                    +----------------------------+
+   [ST7735 1.8"]    |         ESP32-S3           |    [DS1302 RTC]
+   CS   <-----------| GPIO 10           GPIO 3   |---> VCC (Sanal 3.3V / HIGH)
+   RST  <-----------| GPIO 9            GPIO 20  |---> GND (Sanal GND  / LOW)*
+   DC   <-----------| GPIO 8            GPIO 15  |---> CLK (SCLK)
+   MOSI <-----------| GPIO 11           GPIO 16  |<--> DAT (I/O)
+   SCLK <-----------| GPIO 12           GPIO 17  |---> RST (CE)
+   VCC/BL <---------| 3.3V (Gercek)              |
+   GND  <-----------| GND (Ortak)                |    [Buzzer]
+                    |                   GPIO 18  |---> (+) Sinyal (PWM / tone)
+   [Analog Joy]     |                   GND      |---> (-) Ortak GND
+   VCC  <-----------| GPIO 5 (Sanal HIGH)        |
+   VRX  ----------->| GPIO 1 (ADC1)              |    [MPU6050 0x68]
+   VRY  ----------->| GPIO 2 (ADC1)     GPIO 13  |---> VCC (Sanal 3.3V / HIGH)
+   SW   ----------->| GPIO 4 (PULLUP)   GPIO 6   |<--> SDA (I2C 400 kHz)
+   GND  <-----------| GND (Ortak)       GPIO 7   |---> SCL (I2C 400 kHz)
+                    |                   GND      |---> GND (Ortak)
+                    +----------------------------+
+   * GPIO 20 dahili USB D+ pinidir -> UART (CH340/CP2102) uzerinden yukleyin.
+   * GPIO 42 (eski MPU_GND) artik bostadir.
+```
+
+### 3. Modül Bazlı Detaylı Pin Tablosu
+
+#### 3.1. 1.8" TFT Ekran — ST7735 (SPI, `128×160`, `ST7735_REDTAB`, `TFT_BGR`)
+| Modül Pini | Makro | ESP32-S3 | Yön / Mod | Gerilim | Açıklama |
+| :--- | :--- | :---: | :--- | :---: | :--- |
+| `CS` | `TFT_CS` | `GPIO 10` | `OUTPUT` (HSPI CS) | 3.3V | `setup()` başında `HIGH` çekilir |
+| `RST` / `RES` | `TFT_RST` | `GPIO 9` | `OUTPUT` | 3.3V | Donanımsal ekran reset |
+| `DC` / `A0` | `TFT_DC` | `GPIO 8` | `OUTPUT` | 3.3V | Veri / Komut seçimi |
+| `MOSI` / `SDA` | `TFT_MOSI` | `GPIO 11` | `OUTPUT` (HSPI) | 3.3V | SPI veri hattı (`20 MHz`) |
+| `SCLK` / `SCL` | `TFT_SCLK` | `GPIO 12` | `OUTPUT` (HSPI) | 3.3V | SPI saat hattı (`20 MHz`) |
+| `VCC` & `BL` | `TFT_BL` | `3.3V` | Gerçek besleme | 3.3V | Arka ışık doğrudan `3.3V`'a bağlı (`TFT_BL = -1`) |
+| `GND` | — | `GND` | Ortak toprak | 0V | Ortak GND barasına bağlı |
+| *(Bağlı değil)* | `TFT_MISO` / `TOUCH_CS` / `SD_CS` | `-1` | Kapalı | — | MISO, dokunmatik ve SD kart kullanılmaz |
+
+#### 3.2. Analog Joystick (2 Eksen + Orta Buton)
+| Modül Pini | Makro | ESP32-S3 | Yön / Mod | Eşik / Mantık | Açıklama |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| `VCC` / `+5V` | `JOY_VCC` | `GPIO 5` | `OUTPUT` (`HIGH`) | 3.3V | Sanal 3.3V besleme (`buro_hw.begin()`) |
+| `VRX` | `JOY_X` | `GPIO 1` | `INPUT` (**ADC1**) | `< 1000` Sol / `> 3000` Sağ | 12-bit ADC (`0..4095`), Wi-Fi ile çakışmaz |
+| `VRY` | `JOY_Y` | `GPIO 2` | `INPUT` (**ADC1**) | `< 1000` Yukarı / `> 3000` Aşağı | 12-bit ADC (`0..4095`), Wi-Fi ile çakışmaz |
+| `SW` | `JOY_SW` | `GPIO 4` | `INPUT_PULLUP` | `LOW` = Basılı | Merkez / Seçim (`C_BTN`, hold `1000 ms`) |
+| `GND` | — | `GND` | Ortak toprak | 0V | Ortak GND barasına bağlı |
+
+#### 3.3. MPU6050 — 6 Eksen İvmeölçer / Jiroskop (`I2C`, Adres `0x68`)
+| Modül Pini | Makro | ESP32-S3 | Yön / Mod | Ayar / Hız | Açıklama |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| `VCC` | `MPU_VCC` | `GPIO 13` | `OUTPUT` (`HIGH`) | 3.3V | Sanal 3.3V besleme |
+| `SDA` | `MPU_SDA` | `GPIO 6` | I2C Veri | `400 kHz` Fast Mode | `Wire.begin(6, 7)` (harici kütüphane yok) |
+| `SCL` | `MPU_SCL` | `GPIO 7` | I2C Saat | `400 kHz` Fast Mode | ±2g ivme, ±250°/s jiroskop, dahili sıcaklık |
+| `GND` | — | `GND` | Ortak toprak | 0V | `GPIO 42` artık boşta |
+
+#### 3.4. DS1302 RTC — Gerçek Zamanlı Saat (3-Wire Bit-Bang)
+| Modül Pini | Makro | ESP32-S3 | Yön / Mod | Not | Açıklama |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| `VCC` | `RTC_VCC` | `GPIO 3` | `OUTPUT` (`HIGH`) | Strapping pini | Sanal 3.3V (düşük akım güvenli) |
+| `GND` | `RTC_GND` | `GPIO 20` | `OUTPUT` (`LOW`) | **USB D+** | Sanal GND (UART köprüsüyle kullanın) |
+| `CLK` / `SCLK` | `RTC_CLK` | `GPIO 15` | `OUTPUT` | `2 µs` darbe | 3-wire saat hattı |
+| `DAT` / `I/O` | `RTC_DAT` | `GPIO 16` | `INPUT` / `OUTPUT` | Çift yönlü | 3-wire veri hattı |
+| `RST` / `CE` | `RTC_RST` | `GPIO 17` | `OUTPUT` | Aktif `HIGH` | İşlem seçme (Chip Enable) |
+
+#### 3.5. Buzzer (Ses / Alarm Çıkışı)
+| Modül Pini | Makro | ESP32-S3 | Yön / Mod | Açıklama |
+| :--- | :--- | :---: | :--- | :--- |
+| `+` (Sinyal) | `BUZZER_PIN` | `GPIO 18` | `OUTPUT` (`tone()`) | Menü tıkı, çift bip, siren, SOS & ton üreteci |
+| `−` | — | `GND` | Ortak toprak | Ortak GND barasına bağlı |
+
+### 4. Kopyala-Yapıştır `#define` Özeti (`configs.h`)
+
+```cpp
+// 1. 1.8" TFT EKRAN (ST7735 - SPI)
+#define TFT_CS     10
+#define TFT_RST    9
+#define TFT_DC     8
+#define TFT_MOSI   11
+#define TFT_SCLK   12
+#define TFT_MISO   -1
+#define TFT_BL     -1
+#define TOUCH_CS   -1
+#define SD_CS      -1
+
+// 2. ANALOG JOYSTICK
+#define JOY_VCC      5
+#define JOY_X        1
+#define JOY_Y        2
+#define JOY_SW       4
+#define JOY_ADC_LOW  1000
+#define JOY_ADC_HIGH 3000
+
+// 3. MPU6050 (I2C 0x68)
+#define MPU_VCC 13
+#define MPU_SDA 6
+#define MPU_SCL 7
+
+// 4. DS1302 RTC (3-WIRE)
+#define RTC_VCC 3
+#define RTC_GND 20
+#define RTC_CLK 15
+#define RTC_DAT 16
+#define RTC_RST 17
+
+// 5. BUZZER (PWM)
+#define BUZZER_PIN 18
+```
+
+### 5. Önemli Donanım & Güvenlik Notları
+- **Native USB vs UART:** `GPIO 20` ESP32-S3'ün dahili **USB D+** hattıdır. `RTC_GND=20` bağlıyken firmware yüklemek ve Serial Monitor kullanmak için kartın **UART köprü USB portunu** (CH340/CP2102) kullanın.
+- **Strapping Pini:** `GPIO 3` (`RTC_VCC`) JTAG kaynak seçimi strapping pinidir; üzerine yüksek akım çeken bir modül bağlamayın.
+- **Sanal Güç Pinleri:** `GPIO 5`, `13` ve `3` düşük akımlı modüller içindir (~20 mA önerilen sınır). TFT ekran ve arka ışık mutlaka **gerçek `3.3V`** hattından beslenmelidir.
+- **ADC1 Avantajı:** Joystick `X` (`GPIO 1`) ve `Y` (`GPIO 2`) **ADC1** kanallarında olduğundan Wi-Fi tarama/saldırı sırasında okuma bozulmaz.
+- **Boşta Kalan Pin:** Eski `MPU_GND` hattı (`GPIO 42`) ortak `GND`'ye taşındığı için artık boşta.
+- **TFT_eSPI Senkronu:** `USE_HSPI_PORT`, `ST7735_REDTAB`, `TFT_BGR` ve `20 MHz` ayarları hem proje içindeki hem de `Arduino\libraries\TFT_eSPI\` altındaki `User_Setup_custom_s3.h` dosyasında aynı olmalıdır.
 
 ---
 
